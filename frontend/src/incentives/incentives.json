@@ -1,0 +1,14 @@
+{
+  "currency": "INR",
+  "disclaimer": "Illustrative rates for this prototype. Not official.",
+  "activities": {
+    "anc_checkup": {
+      "label": "ANC checkup recorded",
+      "amount": 100,
+      "requiredFields": ["patientName", "pregnancyMonth", "bpSystolic", "bpDiastolic"]
+    }
+  },
+  "rules": {
+    "oneClaimPerPatientPerDay": true
+  }
+}
