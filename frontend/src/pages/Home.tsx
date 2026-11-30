@@ -627,6 +627,7 @@ export default function Home() {
             saveError={saveError}
             successName={successName}
             showDebug={showDebug}
+            savedVisits={savedVisits}
           />
         ) : activeTab === "visits" ? (
           <VisitsScreen

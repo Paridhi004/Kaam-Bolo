@@ -76,12 +76,33 @@ export function withBPFlags(
   return kept;
 }
 
+const negationWords = new Set(["nahi", "nahin", "nahee", "नहीं", "नही"]);
+const medicineStopWords = new Set(["agla", "agle", "अगला", "अगले", "bp", "बीपी", "checkup", "चेकअप"]);
+
+// True when the medicine mention is followed by a negation before the next topic,
+// e.g. "iron ki goli nahi di" or "calcium nahi diya".
+function isNegatedMention(text: string, pattern: RegExp): boolean {
+  const tokens = text.split(" ");
+  const index = tokens.findIndex((token) => pattern.test(token));
+  if (index < 0) return false;
+  for (const token of tokens.slice(index + 1, index + 5)) {
+    if (medicineStopWords.has(token)) return false;
+    if (negationWords.has(token)) return true;
+  }
+  return false;
+}
+
 export function extractMedicines(text: string): string[] {
   const medicines: string[] = [];
-  if (/(?:\biron\b|ifa|आयरन)/.test(text)) medicines.push("iron");
-  if (/(?:\bcalcium\b|कैल्शियम)/.test(text)) medicines.push("calcium");
-  if (/(?:\bfolic\b|फोलिक)/.test(text)) medicines.push("folic acid");
-  if (/(?:\btt\b|टीटी)/.test(text) && /injection|इंजेक्शन/.test(text)) medicines.push("TT injection");
+  const add = (name: string, mention: RegExp, token: RegExp) => {
+    if (mention.test(text) && !isNegatedMention(text, token)) medicines.push(name);
+  };
+  add("iron", /(?:\biron\b|ifa|आयरन)/, /^(?:iron|ifa|आयरन)$/);
+  add("calcium", /(?:\bcalcium\b|कैल्शियम)/, /^(?:calcium|कैल्शियम)$/);
+  add("folic acid", /(?:\bfolic\b|फोलिक)/, /^(?:folic|फोलिक)$/);
+  if (/(?:\btt\b|टीटी)/.test(text) && /injection|इंजेक्शन/.test(text) && !isNegatedMention(text, /^(?:injection|इंजेक्शन)$/)) {
+    medicines.push("TT injection");
+  }
   return [...new Set(medicines)];
 }
 

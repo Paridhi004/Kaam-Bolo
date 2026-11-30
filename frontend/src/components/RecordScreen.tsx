@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import type { ConversationState } from "../conversation";
 import { missingFieldPrompts } from "../conversation";
-import type { AnswerField, ParsedVisit } from "../types";
+import type { AnswerField, ParsedVisit, SavedVisit } from "../types";
+import { FollowUpsCard } from "../followups/FollowUpsCard";
 import type { VoiceProviderName } from "../voice/voiceProvider";
 
 type Language = "hi-IN" | "en-IN";
@@ -47,6 +48,13 @@ interface RecordScreenProps {
   saveError: string;
   successName: string;
   showDebug: boolean;
+  savedVisits: SavedVisit[];
+}
+
+const wideScreenQuery = "(min-width: 900px)";
+
+function isWideScreen(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(wideScreenQuery).matches;
 }
 
 const intentLabels: Record<ParsedVisit["intent"], string> = {
@@ -80,26 +88,12 @@ function DetailRow({
       <Icon className="detail-icon" size={20} aria-hidden="true" />
       <div className="detail-copy">
         <div className="detail-label">{label}<span lang="hi">{hindi}</span></div>
-        <div className="detail-value">{missing ? "Jaankari baaki" : value}</div>
+        <div className="detail-value">{missing ? "Abhi nahi mila" : value}</div>
       </div>
       <span className="detail-status" aria-label={missing ? "Jaankari baaki" : "Jaankari mil gayi"}>
         {missing ? <Circle size={16} aria-hidden="true" /> : <Check size={18} aria-hidden="true" />}
         {missing && <span>baaki</span>}
       </span>
-    </div>
-  );
-}
-
-function SkeletonDetails() {
-  return (
-    <div className="details-list skeleton-list" aria-label="Visit details will appear here">
-      {[0, 1, 2, 3, 4].map((item) => (
-        <div className="detail-row skeleton-row" key={item} aria-hidden="true">
-          <span className="skeleton-icon" />
-          <span className="skeleton-copy"><i /><i /></span>
-          <span className="skeleton-status" />
-        </div>
-      ))}
     </div>
   );
 }
@@ -131,13 +125,13 @@ export function RecordScreen({
   saveError,
   successName,
   showDebug,
+  savedVisits,
 }: RecordScreenProps) {
-  const [typeOpen, setTypeOpen] = useState(false);
+  const [typeOpen, setTypeOpen] = useState(isWideScreen);
   const [examplesOpen, setExamplesOpen] = useState(false);
   const active = conversation.status !== "idle" && conversation.status !== "cancelled";
   const saved = conversation.status === "saved";
   const confirming = conversation.status === "confirming";
-  const hasDetails = active;
   const fields = conversation.fields;
   const transcript = conversation.transcripts[conversation.transcripts.length - 1];
 
@@ -249,15 +243,15 @@ export function RecordScreen({
         )}
       </section>
 
+      <div className="record-side">
       <section className="details-card" aria-labelledby="details-heading">
         <div className="card-heading">
           <div><h2 id="details-heading">Collected details</h2><p>Visit ki jaankari</p></div>
           {showDebug && result && <span className="debug-label">parseSource: {result.parseSource}</span>}
         </div>
-        {!hasDetails ? (
-          <SkeletonDetails />
-        ) : (
-          <div className="details-list">
+        {!active && <p className="details-hint">Bolne ya likhne ke baad yeh jaankari apne aap bharegi.</p>}
+        {(
+          <div className={`details-list${active ? "" : " is-idle"}`}>
             <DetailRow icon={UserRound} label="Name" hindi="Naam" value={fields.patientName} missing={!fields.patientName} />
             <DetailRow icon={CalendarDays} label="Pregnancy month" hindi="Mahina" value={fields.pregnancyMonth} missing={fields.pregnancyMonth === null} />
             <DetailRow
@@ -289,6 +283,8 @@ export function RecordScreen({
         </section>
       )}
       {saveError && <p className="error-message" role="alert">{saveError}</p>}
+      <FollowUpsCard visits={savedVisits} />
+      </div>
 
       <details className="disclosure-card" open={typeOpen} onToggle={(event) => setTypeOpen(event.currentTarget.open)}>
         <summary><span>Type instead <small lang="hi">Likhkar bhejein</small></span><span className="disclosure-plus" aria-hidden="true">+</span></summary>
