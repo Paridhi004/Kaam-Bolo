@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   CalendarCheck,
   CalendarDays,
@@ -18,6 +18,7 @@ import { missingFieldPrompts } from "../conversation";
 import type { AnswerField, ParsedVisit, SavedVisit } from "../types";
 import { FollowUpsCard } from "../followups/FollowUpsCard";
 import type { PatientResolution } from "../patients/patients";
+import { EditDetailsForm } from "./EditDetailsForm";
 import type { VoiceProviderName } from "../voice/voiceProvider";
 
 type Language = "hi-IN" | "en-IN";
@@ -54,6 +55,7 @@ interface RecordScreenProps {
   needsPatientChoice: boolean;
   chosenPatientId: string | null;
   onChoosePatient: (patientId: string | "new") => void;
+  onEditFields: (fields: Partial<ParsedVisit["fields"]>) => void;
 }
 
 function formatShortDate(value: string | null): string {
@@ -168,7 +170,9 @@ export function RecordScreen({
   needsPatientChoice,
   chosenPatientId,
   onChoosePatient,
+  onEditFields,
 }: RecordScreenProps) {
+  const [editing, setEditing] = useState(false);
   const [typeOpen, setTypeOpen] = useState(isWideScreen);
   const [examplesOpen, setExamplesOpen] = useState(false);
   const active = conversation.status !== "idle" && conversation.status !== "cancelled";
@@ -176,6 +180,11 @@ export function RecordScreen({
   const confirming = conversation.status === "confirming";
   const fields = conversation.fields;
   const transcript = conversation.transcripts[conversation.transcripts.length - 1];
+
+  // Close the editor whenever the visit is saved, cancelled or a new one starts.
+  useEffect(() => {
+    if (!active || saved) setEditing(false);
+  }, [active, saved]);
 
   function submitTyped(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -312,10 +321,20 @@ export function RecordScreen({
       <section className="details-card" aria-labelledby="details-heading">
         <div className="card-heading">
           <div><h2 id="details-heading">Collected details</h2><p>Visit ki jaankari</p></div>
+          {active && !saved && !editing && (
+            <button type="button" className="edit-toggle" onClick={() => setEditing(true)}>Edit</button>
+          )}
           {showDebug && result && <span className="debug-label">parseSource: {result.parseSource}</span>}
         </div>
+        {editing && active && !saved && (
+          <EditDetailsForm
+            fields={fields}
+            onSave={(changes) => { onEditFields(changes); setEditing(false); }}
+            onCancel={() => setEditing(false)}
+          />
+        )}
         {!active && <p className="details-hint">Bolne ya likhne ke baad yeh jaankari apne aap bharegi.</p>}
-        {(
+        {!(editing && active && !saved) && (
           <div className={`details-list${active ? "" : " is-idle"}`}>
             <DetailRow icon={UserRound} label="Name" hindi="Naam" value={fields.patientName} missing={!fields.patientName} />
             <DetailRow icon={CalendarDays} label="Pregnancy month" hindi="Mahina" value={fields.pregnancyMonth} missing={fields.pregnancyMonth === null} />

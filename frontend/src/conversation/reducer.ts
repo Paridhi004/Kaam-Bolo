@@ -25,6 +25,7 @@ export type ConversationEvent =
   | { type: "CONFIRM_YES"; confirmedAt: string }
   | { type: "CONFIRM_NO" }
   | { type: "FIX_FIELD"; field: AnswerField }
+  | { type: "EDIT_FIELDS"; fields: Partial<ParsedVisit["fields"]> }
   | { type: "UNKNOWN_CONFIRMATION" }
   | { type: "CANCEL" }
   | { type: "RESET" };
@@ -88,6 +89,30 @@ export function conversationReducer(state: ConversationState, event: Conversatio
       currentQuestion,
       prompt: currentQuestion ? missingFieldPrompts[currentQuestion] : "",
     };
+  }
+
+  if (event.type === "EDIT_FIELDS") {
+    if (state.status === "idle" || state.status === "cancelled" || state.status === "saved") return state;
+    const fields = { ...state.fields, ...event.fields };
+    const flags = withBPFlags(
+      state.flags.filter((flag) => flag !== "month_out_of_range" || fields.pregnancyMonth === null),
+      fields,
+    );
+    const queue = missingAskQueue(fields);
+    if (state.status === "askingMissing") {
+      const currentQuestion = queue[0] ?? null;
+      return {
+        ...state,
+        fields,
+        flags,
+        askQueue: queue,
+        currentQuestion,
+        status: currentQuestion ? "askingMissing" : "confirming",
+        waitingForFieldChoice: false,
+        prompt: currentQuestion ? missingFieldPrompts[currentQuestion] : "",
+      };
+    }
+    return { ...state, fields, flags, waitingForFieldChoice: false, prompt: "" };
   }
 
   if (event.type === "FIX_FIELD") {

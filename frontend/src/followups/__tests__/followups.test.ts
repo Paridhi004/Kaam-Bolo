@@ -51,5 +51,6 @@ describe("medicine negation", () => {
   it("still records medicines that were given", () => {
     expect(extractMedicines(normalizeText("iron ki goli di agla checkup nahi pata"))).toEqual(["iron"]);
     expect(extractMedicines(normalizeText("calcium di"))).toEqual(["calcium"]);
+    expect(extractMedicines(normalizeText("iron di, calcium nahi di"))).toEqual(["iron"]);
   });
 });

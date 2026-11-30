@@ -103,3 +103,36 @@ describe("readback and detection", () => {
     expect(detectField("गोलियां")).toBe("medicines");
   });
 });
+
+describe("editing fields directly", () => {
+  it("fills a missing field, recomputes BP flags and moves on", async () => {
+    const { parseUtterance } = await import("../../parser");
+    const { conversationReducer, initialConversationState } = await import("../reducer");
+    const heard = parseUtterance("Pooja aath mahine iron di agla checkup kal", new Date(2026, 10, 30));
+    let state = conversationReducer(initialConversationState(), { type: "HEARD", visit: heard });
+    expect(state.status).toBe("askingMissing");
+    state = conversationReducer(state, { type: "EDIT_FIELDS", fields: { bpSystolic: 150, bpDiastolic: 95 } });
+    expect(state.status).toBe("confirming");
+    expect(state.flags).toContain("bp_high_pregnancy");
+    state = conversationReducer(state, { type: "EDIT_FIELDS", fields: { bpSystolic: 118, bpDiastolic: 76 } });
+    expect(state.flags).not.toContain("bp_high_pregnancy");
+    expect(state.fields.bpSystolic).toBe(118);
+  });
+
+  it("ignores edits when no visit is in progress", async () => {
+    const { conversationReducer, initialConversationState } = await import("../reducer");
+    const state = conversationReducer(initialConversationState(), { type: "EDIT_FIELDS", fields: { patientName: "X" } });
+    expect(state.fields.patientName).toBeNull();
+  });
+});
+
+describe("edit form validation", () => {
+  it("accepts valid values and rejects out-of-range ones", async () => {
+    const { validateEdit } = await import("../../components/EditDetailsForm");
+    const ok = validateEdit({ patientName: " Pooja ", pregnancyMonth: "8", bpSystolic: "120", bpDiastolic: "80", medicines: ["iron"], nextVisit: "2026-12-05" });
+    expect(ok.errors).toEqual([]);
+    expect(ok.fields).toMatchObject({ patientName: "Pooja", pregnancyMonth: 8, bpSystolic: 120, bpDiastolic: 80 });
+    const bad = validateEdit({ patientName: "P", pregnancyMonth: "12", bpSystolic: "120", bpDiastolic: "", medicines: [], nextVisit: "" });
+    expect(bad.errors).toHaveLength(2);
+  });
+});

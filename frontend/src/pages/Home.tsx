@@ -679,6 +679,7 @@ export default function Home() {
             needsPatientChoice={needsPatientChoice}
             chosenPatientId={chosenPatientId}
             onChoosePatient={choosePatient}
+            onEditFields={(fields) => dispatch({ type: "EDIT_FIELDS", fields })}
           />
         ) : activeTab === "visits" ? (
           <VisitsScreen

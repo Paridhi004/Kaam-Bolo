@@ -77,7 +77,12 @@ export function withBPFlags(
 }
 
 const negationWords = new Set(["nahi", "nahin", "nahee", "नहीं", "नही"]);
-const medicineStopWords = new Set(["agla", "agle", "अगला", "अगले", "bp", "बीपी", "checkup", "चेकअप"]);
+// A mention ends at a "given" verb, another medicine, or the next topic.
+const medicineStopWords = new Set([
+  "agla", "agle", "अगला", "अगले", "bp", "बीपी", "checkup", "चेकअप",
+  "di", "diya", "dee", "दी", "दिया", "lagaya", "laga", "लगाया",
+  "iron", "ifa", "आयरन", "calcium", "कैल्शियम", "folic", "फोलिक", "tt", "टीटी",
+]);
 
 // True when the medicine mention is followed by a negation before the next topic,
 // e.g. "iron ki goli nahi di" or "calcium nahi diya".
