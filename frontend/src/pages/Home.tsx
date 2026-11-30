@@ -25,7 +25,7 @@ import {
 } from "../conversation";
 import type { AnswerField } from "../types";
 import { deleteVisit, listVisits, retryRejected, saveVisit } from "../db";
-import { deleteRemoteVisit, syncPending } from "../sync";
+import { deleteRemoteVisit, getApiToken, setApiToken, syncPending } from "../sync";
 import type { SyncSummary } from "../sync";
 import { buildClaimCsv, buildMonthlySummary } from "../claims";
 import { ClaimScreen, EarningsCard } from "../claims/ClaimViews";
@@ -124,6 +124,8 @@ export default function Home() {
   const [voiceFallback, setVoiceFallback] = useState(false);
   const [voiceProviderName, setVoiceProviderName] = useState<VoiceProviderName>(getActiveVoiceProviderName());
   const [isTypedFlow, setIsTypedFlow] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState(getApiToken);
+  const [tokenSaved, setTokenSaved] = useState(false);
   const [isOnline, setIsOnline] = useState(typeof navigator === "undefined" || navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSummary, setSyncSummary] = useState<SyncSummary>({ sent: 0, accepted: 0, rejected: 0, status: "idle" });
@@ -678,6 +680,28 @@ export default function Home() {
               <WifiOff size={17} aria-hidden="true" />
               Aapke records is phone par surakshit hain. Sync hone par server par copy banegi.
             </p>
+            <details className="token-settings">
+              <summary>Server access token <small>(optional)</small></summary>
+              <form
+                className="token-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setApiToken(tokenDraft);
+                  setTokenSaved(true);
+                  void performSync();
+                }}
+              >
+                <label htmlFor="api-token">Needed only if your server has API_TOKEN set. Stored on this device.</label>
+                <input
+                  id="api-token"
+                  type="password"
+                  autoComplete="off"
+                  value={tokenDraft}
+                  onChange={(event) => { setTokenDraft(event.target.value); setTokenSaved(false); }}
+                />
+                <button type="submit" className="button-outline">{tokenSaved ? "Saved" : "Save token"}</button>
+              </form>
+            </details>
             <div className="sheet-actions">
               <button type="button" className="button-primary" disabled={isSyncing} onClick={() => void performSync()}>
                 <RefreshCw size={18} aria-hidden="true" /> {isSyncing ? "Syncing..." : "Sync now"}

@@ -16,14 +16,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const tokenStorageKey = "kaambolo.apiToken";
+
+export function getApiToken(): string {
+  try {
+    return globalThis.localStorage?.getItem(tokenStorageKey)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setApiToken(token: string): void {
+  try {
+    if (token.trim()) globalThis.localStorage?.setItem(tokenStorageKey, token.trim());
+    else globalThis.localStorage?.removeItem(tokenStorageKey);
+  } catch {
+    // Storage can be unavailable (private mode); the token then lasts for this page only.
+  }
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
   const controller = new AbortController();
+  const token = getApiToken();
   const timeout = globalThis.setTimeout(() => controller.abort(), requestTimeoutMs);
   try {
     return await fetch(`${apiBaseUrl}${path}`, {
       ...init,
       signal: controller.signal,
-      headers: { "Content-Type": "application/json", ...init?.headers },
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init?.headers,
+      },
     });
   } finally {
     globalThis.clearTimeout(timeout);
@@ -47,6 +71,7 @@ export async function sendBatch(visits: SavedVisit[]): Promise<BatchSendResult> 
       method: "POST",
       body: JSON.stringify({ visits }),
     });
+    if (response.status === 401) return { ok: false, error: "Server needs an access token. Add it in Sync settings." };
     if (!response.ok) return { ok: false, error: `Server returned HTTP ${response.status}.` };
     const body: unknown = await response.json();
     if (!isRecord(body) || !Array.isArray(body.accepted) || !Array.isArray(body.rejected)) {

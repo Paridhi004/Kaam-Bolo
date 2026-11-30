@@ -36,6 +36,23 @@ def create_tables(db_path: str | Path) -> None:
             )
             """
         )
+        _migrate(connection)
+
+
+def _column_names(connection: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate(connection: sqlite3.Connection) -> None:
+    """Additive, idempotent schema changes for databases created by older versions."""
+    if "patient_id" not in _column_names(connection, "visits"):
+        connection.execute("ALTER TABLE visits ADD COLUMN patient_id TEXT")
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_visits_confirmed_at ON visits (confirmed_at DESC)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_visits_patient_id ON visits (patient_id)"
+    )
 
 
 def serialize_list(values: list[str]) -> str:

@@ -629,6 +629,12 @@ h1, h2, h3 { font-weight: 650; letter-spacing: -.025em; }
 .sync-sheet-copy { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0; color: var(--text-muted); font-size: 13px; }
 .sync-sheet-copy svg { flex: 0 0 auto; color: var(--primary); }
 .sheet-actions { display: grid; gap: 8px; }
+.token-settings { margin: 0 0 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.token-settings summary { min-height: 40px; cursor: pointer; color: var(--primary-dark); font-size: 14px; font-weight: 600; }
+.token-settings small { color: var(--text-muted); font-weight: 450; }
+.token-form { display: grid; gap: 8px; }
+.token-form label { color: var(--text-muted); font-size: 13px; }
+.token-form input { min-height: 44px; border: 1px solid #CFC9BC; border-radius: 10px; padding: 8px 10px; }
 
 .debug-detail { margin: 8px 0 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
 

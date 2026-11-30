@@ -104,3 +104,40 @@ def test_app_defaults_to_database_without_env_configuration(
     with TestClient(create_app()) as default_client:
         assert default_client.get("/api/health").status_code == 200
     assert (tmp_path / "default.db").exists()
+
+
+def test_patient_id_round_trips(client: TestClient) -> None:
+    response = client.post("/api/visits", json=visit_payload("visit-pid", patientId="P1"))
+    assert response.status_code == 201
+    assert response.json()["patientId"] == "P1"
+    listed = client.get("/api/visits").json()
+    assert listed[0]["patientId"] == "P1"
+
+
+def test_token_required_when_configured(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "API_TOKEN", "s3cret")
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/visits").status_code == 401
+    assert client.get("/api/visits", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/api/visits", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    assert client.delete("/api/visits/x").status_code == 401
+
+
+def test_security_headers(client: TestClient) -> None:
+    response = client.get("/api/health")
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_migrates_old_database_without_patient_id(tmp_path: Path) -> None:
+    import sqlite3
+    db_file = tmp_path / "old.db"
+    with sqlite3.connect(db_file) as connection:
+        connection.execute(
+            "CREATE TABLE visits (id TEXT PRIMARY KEY, visit_type TEXT NOT NULL, patient_name TEXT NOT NULL,"
+            " pregnancy_month INTEGER, bp_systolic INTEGER, bp_diastolic INTEGER, medicines TEXT NOT NULL,"
+            " next_visit TEXT, flags TEXT NOT NULL, raw_transcript TEXT NOT NULL, transcripts TEXT NOT NULL,"
+            " parse_source TEXT NOT NULL, confirmed_at TEXT NOT NULL, created_at TEXT NOT NULL, received_at TEXT NOT NULL)"
+        )
+    with TestClient(create_app(db_file)) as migrated:
+        assert migrated.post("/api/visits", json=visit_payload("after-migration", patientId="P2")).status_code == 201
