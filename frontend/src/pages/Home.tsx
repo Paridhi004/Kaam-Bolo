@@ -34,7 +34,15 @@ import { VisitsScreen } from "../components/VisitsScreen";
 import { clearDemoData, loadDemoData } from "../demo/demoData";
 import { incentiveConfig, incentiveConfigWarning } from "../incentives/config";
 import { buildClaimSpeech, buildEarningsPresentation } from "../incentives/speech";
-import { getVoiceProvider } from "../voice/voiceProvider";
+import {
+  getActiveVoiceProviderName,
+  getVoiceProvider,
+  getVoiceProviderCapabilities,
+  speakWithFallbackText,
+  VOICE_FALLBACK_EVENT,
+  VOICE_PROVIDER_EVENT,
+  type VoiceProviderName,
+} from "../voice/voiceProvider";
 
 type Language = "hi-IN" | "en-IN";
 type AppTab = "record" | "visits" | "earnings";
@@ -113,6 +121,8 @@ export default function Home() {
   const [saveError, setSaveError] = useState("");
   const [successName, setSuccessName] = useState("");
   const [voiceError, setVoiceError] = useState("");
+  const [voiceFallback, setVoiceFallback] = useState(false);
+  const [voiceProviderName, setVoiceProviderName] = useState<VoiceProviderName>(getActiveVoiceProviderName());
   const [isTypedFlow, setIsTypedFlow] = useState(false);
   const [isOnline, setIsOnline] = useState(typeof navigator === "undefined" || navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -132,13 +142,42 @@ export default function Home() {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const voiceSequence = useRef(0);
   const voiceProvider = useRef(getVoiceProvider()).current;
-  const voiceNotice = voiceProvider.getSpeakNotice(language);
+  const voiceNotice = voiceFallback
+    ? "Backup voice use ho rahi hai"
+    : voiceProvider.getSpeakNotice(language);
   const showDebug = new URLSearchParams(window.location.search).get("debug") === "1";
-  async function speakText(text: string) {
+
+  useEffect(() => {
+    let fallbackTimeout = 0;
+    const handleFallback = () => {
+      setVoiceFallback(true);
+      globalThis.clearTimeout(fallbackTimeout);
+      fallbackTimeout = globalThis.setTimeout(() => setVoiceFallback(false), 5_000);
+    };
+    const handleProvider = (event: Event) => {
+      if (event instanceof CustomEvent
+        && (event.detail === "Sarvam voice" || event.detail === "Browser voice")) {
+        setVoiceProviderName(event.detail);
+      }
+    };
+    window.addEventListener(VOICE_FALLBACK_EVENT, handleFallback);
+    window.addEventListener(VOICE_PROVIDER_EVENT, handleProvider);
+    void getVoiceProviderCapabilities().then((capabilities) => {
+      setVoiceProviderName(capabilities.stt || capabilities.tts ? "Sarvam voice" : "Browser voice");
+    });
+    return () => {
+      globalThis.clearTimeout(fallbackTimeout);
+      window.removeEventListener(VOICE_FALLBACK_EVENT, handleFallback);
+      window.removeEventListener(VOICE_PROVIDER_EVENT, handleProvider);
+    };
+  }, []);
+  async function speakText(text: string, browserFallbackText = text) {
     const sequence = ++voiceSequence.current;
+    voiceProvider.stopListening();
     setSpeaking(true);
     try {
-      await voiceProvider.speak(text, language);
+      if (text === browserFallbackText) await voiceProvider.speak(text, language);
+      else await speakWithFallbackText(text, browserFallbackText, language);
     } finally {
       if (sequence === voiceSequence.current) setSpeaking(false);
     }
@@ -250,7 +289,14 @@ export default function Home() {
   useEffect(() => {
     if (!spokenPrompt || conversation.status === "idle" || conversation.status === "saved" || conversation.status === "cancelled") return;
     if (isTypedFlow) return;
-    void speakText(spokenPrompt);
+    if (language === "hi-IN" && conversation.status === "confirming" && !conversation.waitingForFieldChoice) {
+      void speakText(
+        buildReadback(conversation.fields, language, conversation.flags, "devanagari"),
+        spokenPrompt,
+      );
+    } else {
+      void speakText(spokenPrompt);
+    }
   }, [spokenPrompt, conversation.status, language, isTypedFlow]);
 
   function openClaim() {
@@ -564,6 +610,7 @@ export default function Home() {
             isListenSupported={voiceProvider.isListenSupported()}
             voiceError={voiceError}
             voiceNotice={voiceNotice}
+            voiceProviderName={voiceProviderName}
             conversation={conversation}
             prompt={spokenPrompt}
             result={activeTab === "record" && result?.intent === "record_visit" ? result : null}

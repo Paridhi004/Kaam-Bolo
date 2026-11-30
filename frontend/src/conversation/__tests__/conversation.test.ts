@@ -83,6 +83,14 @@ describe("readback and detection", () => {
   it("adds BP warning", () => {
     expect(buildReadback(visit({ bpSystolic: 200 }).fields, "hi-IN", ["bp_unusual"])).toContain("normal range se alag");
   });
+  it("keeps the existing Roman read-back and provides Devanagari wording for Sarvam", () => {
+    expect(buildReadback(visit().fields)).toBe(
+      "Sunita, saat mahine ka garbh, BP 130 by 90, iron di, agla checkup 12 December. Kya ye sahi hai?",
+    );
+    expect(buildReadback(visit().fields, "hi-IN", [], "devanagari")).toBe(
+      "Sunita, सात महीने का गर्भ, बीपी 130 बाय 90, iron दी, अगला चेकअप 12 दिसंबर. क्या यह सही है?",
+    );
+  });
   it("detects Roman and Devanagari yes/no", () => {
     expect(detectYesNo("haan")).toBe("yes");
     expect(detectYesNo("हाँ")).toBe("yes");

@@ -1,3 +1,5 @@
+import { sarvamVoiceProvider } from "./sarvamVoiceProvider";
+
 export type VoiceErrorCode = "not-supported" | "not-allowed" | "no-speech" | "network" | "audio-capture";
 
 export class VoiceError extends Error {
@@ -16,6 +18,94 @@ export interface VoiceProvider {
   stopListening(): void;
   speak(text: string, lang: "hi-IN" | "en-IN"): Promise<void>;
   cancelSpeech(): void;
+}
+
+export interface VoiceCapabilities {
+  stt: boolean;
+  tts: boolean;
+}
+
+export type VoiceProviderName = "Sarvam voice" | "Browser voice";
+
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/+$/, "");
+export const VOICE_FALLBACK_EVENT = "kaam-bolo:voice-fallback";
+export const VOICE_PROVIDER_EVENT = "kaam-bolo:voice-provider";
+let capabilitiesPromise: Promise<VoiceCapabilities> | null = null;
+let resolvedCapabilities: VoiceCapabilities | null = null;
+let voiceProvider: VoiceProvider | null = null;
+let activeVoiceProvider: VoiceProviderName = "Browser voice";
+let speechGeneration = 0;
+
+function updateVoiceProvider(name: VoiceProviderName): void {
+  activeVoiceProvider = name;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(VOICE_PROVIDER_EVENT, { detail: name }));
+  }
+}
+
+function notifyFallback(): void {
+  updateVoiceProvider("Browser voice");
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(VOICE_FALLBACK_EVENT));
+}
+
+export function getActiveVoiceProviderName(): VoiceProviderName {
+  return activeVoiceProvider;
+}
+
+export function getVoiceProviderCapabilities(): Promise<VoiceCapabilities> {
+  if (!capabilitiesPromise) {
+    const controller = new AbortController();
+    const timeout = globalThis.setTimeout(() => controller.abort(), 3_000);
+    capabilitiesPromise = fetch(`${apiBaseUrl}/voice/capabilities`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return { stt: false, tts: false };
+        const body: unknown = await response.json();
+        if (typeof body !== "object" || body === null || !("stt" in body) || !("tts" in body)) {
+          return { stt: false, tts: false };
+        }
+        return { stt: body.stt === true, tts: body.tts === true };
+      })
+      .catch(() => ({ stt: false, tts: false }))
+      .then((capabilities) => {
+        resolvedCapabilities = capabilities;
+        updateVoiceProvider(capabilities.stt || capabilities.tts ? "Sarvam voice" : "Browser voice");
+        return capabilities;
+      })
+      .finally(() => globalThis.clearTimeout(timeout));
+  }
+  return capabilitiesPromise;
+}
+
+async function speakWithFallback(
+  sarvamText: string,
+  browserText: string,
+  lang: "hi-IN" | "en-IN",
+): Promise<void> {
+  const generation = speechGeneration;
+  const capabilities = await getVoiceProviderCapabilities();
+  if (generation !== speechGeneration) return;
+  if (capabilities.tts) {
+    updateVoiceProvider("Sarvam voice");
+    try {
+      await sarvamVoiceProvider.speak(sarvamText, lang);
+      return;
+    } catch {
+      if (generation !== speechGeneration) return;
+      notifyFallback();
+      await browserVoiceProvider.speak(browserText, lang);
+      return;
+    }
+  }
+  updateVoiceProvider("Browser voice");
+  await browserVoiceProvider.speak(browserText, lang);
+}
+
+export function speakWithFallbackText(
+  sarvamText: string,
+  browserText: string,
+  lang: "hi-IN" | "en-IN",
+): Promise<void> {
+  return speakWithFallback(sarvamText, browserText, lang);
 }
 
 interface SpeechRecognitionEventLike {
@@ -169,5 +259,50 @@ export const browserVoiceProvider: VoiceProvider = {
 };
 
 export function getVoiceProvider(): VoiceProvider {
-  return browserVoiceProvider;
+  if (!voiceProvider) {
+    void getVoiceProviderCapabilities();
+    voiceProvider = {
+      isListenSupported() {
+        return browserVoiceProvider.isListenSupported()
+          || Boolean(resolvedCapabilities?.stt && sarvamVoiceProvider.isListenSupported());
+      },
+      isSpeakSupported() {
+        return browserVoiceProvider.isSpeakSupported()
+          || Boolean(resolvedCapabilities?.tts && sarvamVoiceProvider.isSpeakSupported());
+      },
+      getSpeakNotice(lang) {
+        if (!this.isSpeakSupported()) return browserVoiceProvider.getSpeakNotice(lang);
+        return resolvedCapabilities?.tts
+          ? null
+          : browserVoiceProvider.getSpeakNotice(lang);
+      },
+      async listen(lang) {
+        const capabilities = await getVoiceProviderCapabilities();
+        if (capabilities.stt && sarvamVoiceProvider.isListenSupported()) {
+          updateVoiceProvider("Sarvam voice");
+          try {
+            return await sarvamVoiceProvider.listen(lang);
+          } catch {
+            notifyFallback();
+            return browserVoiceProvider.listen(lang);
+          }
+        }
+        updateVoiceProvider("Browser voice");
+        return browserVoiceProvider.listen(lang);
+      },
+      speak(text, lang) {
+        return speakWithFallback(text, text, lang);
+      },
+      stopListening() {
+        sarvamVoiceProvider.stopListening();
+        browserVoiceProvider.stopListening();
+      },
+      cancelSpeech() {
+        speechGeneration += 1;
+        sarvamVoiceProvider.cancelSpeech();
+        browserVoiceProvider.cancelSpeech();
+      },
+    };
+  }
+  return voiceProvider;
 }

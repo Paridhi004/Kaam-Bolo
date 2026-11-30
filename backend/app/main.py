@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from app import config
 from app.db import create_tables
+from app.routes.voice import router as voice_router
 from app.routes.visits import router as visits_router
 
 
@@ -29,6 +30,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         allow_headers=["Content-Type"],
     )
     application.include_router(visits_router)
+    application.include_router(voice_router)
 
     @application.exception_handler(Exception)
     async def internal_error(_: Request, __: Exception) -> JSONResponse:

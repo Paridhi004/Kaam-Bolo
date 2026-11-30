@@ -71,7 +71,9 @@ npm run build
 
 ## Configuration
 
-Optional environment variables and safe defaults are listed in [`.env.example`](./.env.example). Docker Compose runs with no `.env` file and no keys. The prototype currently has no key-backed integrations; any future feature that requires a key should report **“key not set”** until configured. Do not put real secrets in the example file.
+Optional environment variables and safe defaults are listed in [`.env.example`](./.env.example). Docker Compose runs with no `.env` file and no keys; the app then uses browser speech exactly as before. To enable the optional Sarvam voice provider, copy `.env.example` to `.env`, set `SARVAM_API_KEY` there, and run `docker compose up --build`. The key is passed only to the backend container; do not put it in frontend configuration or commit `.env`.
+
+Sarvam defaults are STT `saaras:v3` in `codemix` mode and TTS `bulbul:v3` with speaker `shubh`. They can be changed with `SARVAM_STT_MODEL`, `SARVAM_STT_MODE`, `SARVAM_TTS_MODEL`, and `SARVAM_TTS_VOICE`. Recordings stop after 25 seconds to stay below Sarvam REST's 30-second limit. If Sarvam is unavailable during a voice operation, the app falls back to browser speech.
 
 ## Limitations
 

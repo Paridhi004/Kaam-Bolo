@@ -16,6 +16,7 @@ import {
 import type { ConversationState } from "../conversation";
 import { missingFieldPrompts } from "../conversation";
 import type { AnswerField, ParsedVisit } from "../types";
+import type { VoiceProviderName } from "../voice/voiceProvider";
 
 type Language = "hi-IN" | "en-IN";
 
@@ -29,6 +30,7 @@ interface RecordScreenProps {
   isListenSupported: boolean;
   voiceError: string;
   voiceNotice: string | null;
+  voiceProviderName: VoiceProviderName;
   conversation: ConversationState;
   prompt: string;
   result: ParsedVisit | null;
@@ -112,6 +114,7 @@ export function RecordScreen({
   isListenSupported,
   voiceError,
   voiceNotice,
+  voiceProviderName,
   conversation,
   prompt,
   result,
@@ -212,6 +215,7 @@ export function RecordScreen({
           <span className="section-eyebrow">{confirming ? "Review before saving" : active ? "Follow-up" : "Aapki visit"}</span>
           {result && <span className="intent-badge">{intentLabels[result.intent]}</span>}
           {showDebug && result && <code className="debug-label">{result.intent}</code>}
+          {showDebug && <code className="debug-label">{voiceProviderName}</code>}
           {conversation.status === "askingMissing" && <span className="step-indicator">Agla sawaal</span>}
         </div>
         <p className="conversation-prompt">

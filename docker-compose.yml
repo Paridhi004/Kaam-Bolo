@@ -5,6 +5,11 @@ services:
     environment:
       DB_PATH: ${DB_PATH:-/app/data/kaambolo.db}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v3}
+      SARVAM_STT_MODE: ${SARVAM_STT_MODE:-codemix}
+      SARVAM_TTS_MODEL: ${SARVAM_TTS_MODEL:-bulbul:v3}
+      SARVAM_TTS_VOICE: ${SARVAM_TTS_VOICE:-shubh}
     volumes:
       - kaambolo-data:/app/data
     restart: unless-stopped
