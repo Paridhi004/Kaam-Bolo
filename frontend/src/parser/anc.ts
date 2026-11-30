@@ -17,7 +17,14 @@ export function extractPatientName(text: string): string | null {
   return name.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 
-export function extractPregnancyMonth(text: string): { value: number | null; flag: boolean } {
+/** True for ranges such as "5 se 6 mahine" or "5 ya 6 months", which must not become one number. */
+export function hasMonthRange(text: string): boolean {
+  return /\b\d\s+(?:se|ya|or|to|-|aur|से|या)\s+\d\s+(?:mahine|mahina|महीने|महीना|month|months)\b/.test(text)
+    || /\b\d\s*-\s*\d\s+(?:mahine|mahina|महीने|महीना|month|months)/.test(text);
+}
+
+export function extractPregnancyMonth(text: string): { value: number | null; flag: boolean; range?: boolean } {
+  if (hasMonthRange(text)) return { value: null, flag: false, range: true };
   const tokens = text.split(" ");
   for (let i = 0; i < tokens.length; i++) {
     if (["mahine", "mahina", "महीने", "महीना", "month", "months"].includes(tokens[i])) {

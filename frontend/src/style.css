@@ -187,6 +187,11 @@ h1, h2, h3 { font-weight: 650; letter-spacing: -.025em; }
 
 .record-view, .visits-screen, .earnings-view { padding-top: var(--space-6); }
 
+.draft-banner { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; margin-top: 16px; border: 1px solid #EAD5AD; border-radius: var(--radius-card); background: #FFFAF1; padding: 12px 14px; }
+.draft-banner div { display: grid; gap: 2px; min-width: 0; }
+.draft-banner strong { color: var(--warning-ink); }
+.draft-banner span { overflow: hidden; color: var(--text-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 520px) { .draft-banner { grid-template-columns: 1fr 1fr; } .draft-banner div { grid-column: 1 / -1; } }
 .greeting-block {
   display: flex;
   align-items: flex-end;
@@ -537,6 +542,15 @@ h1, h2, h3 { font-weight: 650; letter-spacing: -.025em; }
 .page-heading h1 { margin: 0; font-size: 30px; }
 .count-pill { display: grid; min-width: 42px; height: 42px; place-items: center; border-radius: 50%; background: var(--primary-soft); color: var(--primary-dark); font-weight: 700; }
 .visit-list { display: grid; gap: 12px; }
+.visit-tools { display: grid; gap: 10px; margin-bottom: 16px; }
+.search-box { display: flex; min-height: 48px; align-items: center; gap: 8px; border: 1px solid #CFC9BC; border-radius: 11px; background: var(--surface); padding: 0 12px; color: var(--text-muted); }
+.search-box input { min-width: 0; flex: 1; border: 0; background: transparent; padding: 10px 0; color: var(--text); }
+.search-box input:focus { outline: none; }
+.search-box:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-chips button { min-height: 40px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); padding: 6px 14px; color: var(--text-muted); font-size: 14px; font-weight: 600; }
+.filter-chips button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-dark); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .visit-card { padding: 14px; box-shadow: var(--shadow-soft); }
 .visit-card-top { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 10px; }
 .patient-avatar { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 50%; background: var(--primary-soft); color: var(--primary-dark); font-size: 18px; font-weight: 700; }

@@ -30,6 +30,7 @@ import type { SyncSummary } from "../sync";
 import { buildClaimCsv, buildMonthlySummary } from "../claims";
 import { ClaimScreen, EarningsCard } from "../claims/ClaimViews";
 import { RecordScreen } from "../components/RecordScreen";
+import { clearDraft, loadDraft, persistDraft } from "../conversation/draft";
 import { interpretPatientChoice, newPatientId, normalizeName, resolvePatient } from "../patients/patients";
 import { VisitsScreen } from "../components/VisitsScreen";
 import { clearDemoData, loadDemoData } from "../demo/demoData";
@@ -128,6 +129,15 @@ export default function Home() {
   const [tokenDraft, setTokenDraft] = useState(getApiToken);
   const [tokenSaved, setTokenSaved] = useState(false);
   const [patientChoice, setPatientChoice] = useState<{ name: string; patientId: string } | null>(null);
+  const [pendingDraft, setPendingDraft] = useState(() => loadDraft());
+
+  useEffect(() => {
+    // Do not overwrite a stored draft before the user has decided whether to resume it.
+    if (pendingDraft && (conversation.status === "idle" || conversation.status === "cancelled")) return;
+    // Starting a new visit replaces the old draft, so stop offering it.
+    if (pendingDraft) setPendingDraft(null);
+    persistDraft(conversation);
+  }, [conversation, pendingDraft]);
   const [isOnline, setIsOnline] = useState(typeof navigator === "undefined" || navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSummary, setSyncSummary] = useState<SyncSummary>({ sent: 0, accepted: 0, rejected: 0, status: "idle" });
@@ -647,6 +657,17 @@ export default function Home() {
             onDownloadCsv={downloadClaimCsv}
           />
         ) : activeTab === "record" ? (
+          <>
+          {pendingDraft && (
+            <div className="draft-banner" role="status">
+              <div>
+                <strong>Adhoori visit mili</strong>
+                <span>{pendingDraft.state.fields.patientName ?? "Bina naam"} · {new Date(pendingDraft.savedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
+              </div>
+              <button type="button" className="button-primary" onClick={() => { dispatch({ type: "RESTORE", state: pendingDraft.state }); setIsTypedFlow(true); setPendingDraft(null); }}>Jaari rakhein</button>
+              <button type="button" className="button-outline" onClick={() => { clearDraft(); setPendingDraft(null); }}>Hatayein</button>
+            </div>
+          )}
           <RecordScreen
             dateLabel={dateLabel}
             language={language}
@@ -681,6 +702,7 @@ export default function Home() {
             onChoosePatient={choosePatient}
             onEditFields={(fields) => dispatch({ type: "EDIT_FIELDS", fields })}
           />
+          </>
         ) : activeTab === "visits" ? (
           <VisitsScreen
             visits={savedVisits}

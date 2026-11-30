@@ -26,6 +26,7 @@ export type ConversationEvent =
   | { type: "CONFIRM_NO" }
   | { type: "FIX_FIELD"; field: AnswerField }
   | { type: "EDIT_FIELDS"; fields: Partial<ParsedVisit["fields"]> }
+  | { type: "RESTORE"; state: ConversationState }
   | { type: "UNKNOWN_CONFIRMATION" }
   | { type: "CANCEL" }
   | { type: "RESET" };
@@ -91,11 +92,16 @@ export function conversationReducer(state: ConversationState, event: Conversatio
     };
   }
 
+  if (event.type === "RESTORE") {
+    if (state.status !== "idle" && state.status !== "cancelled") return state;
+    return { ...initialConversationState(), ...event.state, error: null };
+  }
+
   if (event.type === "EDIT_FIELDS") {
     if (state.status === "idle" || state.status === "cancelled" || state.status === "saved") return state;
     const fields = { ...state.fields, ...event.fields };
     const flags = withBPFlags(
-      state.flags.filter((flag) => flag !== "month_out_of_range" || fields.pregnancyMonth === null),
+      state.flags.filter((flag) => (flag !== "month_out_of_range" && flag !== "month_range") || fields.pregnancyMonth === null),
       fields,
     );
     const queue = missingAskQueue(fields);
@@ -177,7 +183,10 @@ export function conversationReducer(state: ConversationState, event: Conversatio
       return {
         ...state,
         fields,
-        flags: withBPFlags(state.flags, fields),
+        flags: withBPFlags(
+          state.flags.filter((flag) => (flag !== "month_out_of_range" && flag !== "month_range") || fields.pregnancyMonth === null),
+          fields,
+        ),
         transcripts,
         askQueue: remaining,
         currentQuestion,

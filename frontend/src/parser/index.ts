@@ -25,6 +25,7 @@ export function parseUtterance(text: string, today: Date = new Date()): ParsedVi
   const pregnancy = extractPregnancyMonth(normalizedText);
   const bp = extractBloodPressure(normalizedText);
   if (pregnancy.flag) flags.push("month_out_of_range");
+  if (pregnancy.range) flags.push("month_range");
 
   const fields = {
     patientName: extractPatientName(normalizedText),

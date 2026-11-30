@@ -69,3 +69,19 @@ describe("high BP in pregnancy", () => {
     expect(state.flags).not.toContain("bp_high_pregnancy");
   });
 });
+
+describe("uncertain month", () => {
+  it("does not turn a range into one month", () => {
+    const visit = parseUtterance("Pooja 5 se 6 mahine BP 120 by 80 iron di agla checkup kal", today);
+    expect(visit.fields.pregnancyMonth).toBeNull();
+    expect(visit.flags).toContain("month_range");
+    expect(parseUtterance("Pooja paanch ya chhah mahine BP 120 by 80", today).fields.pregnancyMonth).toBeNull();
+  });
+  it("clears the range flag once a month is given", () => {
+    const heard = parseUtterance("Pooja 5 se 6 mahine BP 120 by 80 iron di agla checkup kal", today);
+    let state = conversationReducer(initialConversationState(), { type: "HEARD", visit: heard });
+    expect(state.currentQuestion).toBe("pregnancyMonth");
+    state = conversationReducer(state, { type: "ANSWER", answer: "6", fields: { pregnancyMonth: 6 }, understood: true });
+    expect(state.flags).not.toContain("month_range");
+  });
+});
