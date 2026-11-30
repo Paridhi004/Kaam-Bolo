@@ -1,5 +1,6 @@
 import type { AnswerField, ParsedVisit } from "../types";
 import { skipWords } from "./config";
+import { withBPFlags } from "../parser/anc";
 
 export type ConversationStatus = "idle" | "heard" | "askingMissing" | "confirming" | "saved" | "cancelled";
 
@@ -147,9 +148,11 @@ export function conversationReducer(state: ConversationState, event: Conversatio
     if (understood && event.fields) {
       const remaining = state.askQueue.slice(1);
       const currentQuestion = remaining[0] ?? null;
+      const fields = { ...state.fields, ...event.fields };
       return {
         ...state,
-        fields: { ...state.fields, ...event.fields },
+        fields,
+        flags: withBPFlags(state.flags, fields),
         transcripts,
         askQueue: remaining,
         currentQuestion,

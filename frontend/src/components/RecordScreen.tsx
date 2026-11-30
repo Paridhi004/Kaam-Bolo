@@ -275,7 +275,7 @@ export function RecordScreen({
         {conversation.flags.length > 0 && conversation.flags.map((flag) => (
           <div className="review-flags" role="status" key={flag}>
             <CircleAlert size={18} aria-hidden="true" />
-            <span>{flag === "bp_unusual" ? "BP ko ek baar phir check karein." : flag === "month_out_of_range" ? "Garbh ke mahine ko check karein." : "Ek jaankari dobara check karein."}</span>
+            <span>{flag === "bp_unusual" ? "BP ko ek baar phir check karein." : flag === "bp_high_pregnancy" ? "BP zyada hai, ANM ko turant batayein." : flag === "month_out_of_range" ? "Garbh ke mahine ko check karein." : "Ek jaankari dobara check karein."}</span>
           </div>
         ))}
         {showDebug && result && <p className="debug-detail">Intent: {result.intent} · Source: {result.parseSource}</p>}

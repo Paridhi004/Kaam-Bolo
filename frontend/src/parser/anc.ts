@@ -56,6 +56,26 @@ export function extractBloodPressure(text: string): { systolic: number | null; d
   return { systolic, diastolic, unusual };
 }
 
+// High BP in pregnancy: systolic >= 140 or diastolic >= 90. Flag only; never diagnose.
+export function isHighPregnancyBP(systolic: number | null, diastolic: number | null): boolean {
+  return (systolic !== null && systolic >= 140) || (diastolic !== null && diastolic >= 90);
+}
+
+// Recompute BP-related flags from the current fields, keeping any other flags.
+export function withBPFlags(
+  flags: string[],
+  fields: { bpSystolic: number | null; bpDiastolic: number | null },
+): string[] {
+  const kept = flags.filter((flag) => flag !== "bp_unusual" && flag !== "bp_high_pregnancy");
+  const { bpSystolic: systolic, bpDiastolic: diastolic } = fields;
+  if (systolic === null || diastolic === null) return kept;
+  const unusual = systolic < 60 || systolic > 250 || diastolic < 40 || diastolic > 150 ||
+    systolic >= 200 || diastolic >= 120;
+  if (unusual) return [...kept, "bp_unusual"];
+  if (isHighPregnancyBP(systolic, diastolic)) return [...kept, "bp_high_pregnancy"];
+  return kept;
+}
+
 export function extractMedicines(text: string): string[] {
   const medicines: string[] = [];
   if (/(?:\biron\b|ifa|आयरन)/.test(text)) medicines.push("iron");

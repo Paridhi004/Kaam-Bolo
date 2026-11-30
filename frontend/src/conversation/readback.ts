@@ -12,6 +12,7 @@ const hindiReadbackTemplates = {
     nextVisit: (date: string) => `agla checkup ${date}`,
     confirmation: "Kya ye sahi hai?",
     warning: "BP normal range se alag hai, kripya ANM se jaanch karwayein.",
+    highWarning: "BP zyada hai, ANM ko turant batayein.",
   },
   devanagari: {
     pregnancy: (month: string) => `${month} महीने का गर्भ`,
@@ -20,6 +21,7 @@ const hindiReadbackTemplates = {
     nextVisit: (date: string) => `अगला चेकअप ${date}`,
     confirmation: "क्या यह सही है?",
     warning: "बीपी सामान्य सीमा से अलग है, कृपया एएनएम से जाँच करवाएँ।",
+    highWarning: "बीपी ज़्यादा है, एएनएम को तुरंत बताएँ।",
   },
 } satisfies Record<ReadbackScript, {
   pregnancy: (month: string) => string;
@@ -28,6 +30,7 @@ const hindiReadbackTemplates = {
   nextVisit: (date: string) => string;
   confirmation: string;
   warning: string;
+  highWarning: string;
 }>;
 
 export function spokenNumber(value: number): string {
@@ -75,7 +78,7 @@ export function buildReadback(
   if (fields.nextVisit) parts.push(templates.nextVisit(formatMonthName(fields.nextVisit, script)));
 
   const prefix = `${parts.join(", ")}. `;
-  return flags.includes("bp_unusual")
-    ? `${prefix}${templates.warning} ${templates.confirmation}`
-    : `${prefix}${templates.confirmation}`;
+  if (flags.includes("bp_unusual")) return `${prefix}${templates.warning} ${templates.confirmation}`;
+  if (flags.includes("bp_high_pregnancy")) return `${prefix}${templates.highWarning} ${templates.confirmation}`;
+  return `${prefix}${templates.confirmation}`;
 }
