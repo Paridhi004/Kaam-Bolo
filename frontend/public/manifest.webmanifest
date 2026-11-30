@@ -1,0 +1,14 @@
+{
+  "name": "Kaam Bolo",
+  "short_name": "Kaam Bolo",
+  "description": "Voice diary for ASHA workers: speak a home visit, confirm it, track follow-ups and claims.",
+  "lang": "hi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F7F5F0",
+  "theme_color": "#1F6F5C",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

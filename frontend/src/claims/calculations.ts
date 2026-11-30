@@ -1,5 +1,6 @@
 import type { SavedVisit } from "../types";
 import type { IncentiveConfig } from "../incentives/config";
+import { patientKey } from "../patients/patients";
 
 export interface VisitEvaluation {
   eligible: boolean;
@@ -129,8 +130,7 @@ export function buildMonthlySummary(
   const seenPatientDays = new Set<string>();
   const lines = confirmedInMonth.map(({ visit, date }) => {
     const evaluation = evaluateVisit(visit, config);
-    const patientName = visit.patientName.trim().toLowerCase();
-    const patientDay = `${patientName}|${date?.getFullYear()}-${date?.getMonth()}-${date?.getDate()}`;
+    const patientDay = `${patientKey(visit)}|${date?.getFullYear()}-${date?.getMonth()}-${date?.getDate()}`;
     const isDuplicate = config.rules.oneClaimPerPatientPerDay && seenPatientDays.has(patientDay);
     if (config.rules.oneClaimPerPatientPerDay) seenPatientDays.add(patientDay);
 

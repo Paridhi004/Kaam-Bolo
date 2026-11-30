@@ -3,13 +3,32 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+import hmac
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import ValidationError
 
+from app import config
 from app.db import connect, serialize_list
 from app.models import Visit, VisitBatch
 
+def require_token(request: Request) -> None:
+    """Reject the request unless it carries the configured API token (if one is set)."""
+    expected = config.API_TOKEN
+    if not expected:
+        return
+    header = request.headers.get("authorization", "")
+    scheme, _, supplied = header.partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.strip(), expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing or invalid access token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 router = APIRouter(prefix="/api")
+protected = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
 
 
 def _validate_visit(payload: object) -> Visit:
@@ -39,6 +58,7 @@ def _visit_values(visit: Visit, received_at: str) -> tuple[object, ...]:
         visit.id,
         visit.visit_type,
         visit.patient_name,
+        visit.patient_id,
         visit.pregnancy_month,
         visit.bp_systolic,
         visit.bp_diastolic,
@@ -58,10 +78,10 @@ def _insert_visit(connection: sqlite3.Connection, visit: Visit) -> bool:
     cursor = connection.execute(
         """
         INSERT OR IGNORE INTO visits (
-            id, visit_type, patient_name, pregnancy_month, bp_systolic,
+            id, visit_type, patient_name, patient_id, pregnancy_month, bp_systolic,
             bp_diastolic, medicines, next_visit, flags, raw_transcript,
             transcripts, parse_source, confirmed_at, created_at, received_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         _visit_values(visit, datetime.now(timezone.utc).isoformat()),
     )
@@ -73,6 +93,7 @@ def _row_to_visit(row: sqlite3.Row) -> dict[str, object]:
         "id": row["id"],
         "visitType": row["visit_type"],
         "patientName": row["patient_name"],
+        "patientId": row["patient_id"],
         "pregnancyMonth": row["pregnancy_month"],
         "bpSystolic": row["bp_systolic"],
         "bpDiastolic": row["bp_diastolic"],
@@ -94,7 +115,7 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.post("/visits/batch")
+@protected.post("/visits/batch")
 def receive_batch(batch: VisitBatch, request: Request) -> dict[str, list[object]]:
     accepted: list[str] = []
     rejected: list[dict[str, str | None]] = []
@@ -115,7 +136,7 @@ def receive_batch(batch: VisitBatch, request: Request) -> dict[str, list[object]
     return {"accepted": accepted, "rejected": rejected}
 
 
-@router.post("/visits", status_code=status.HTTP_201_CREATED)
+@protected.post("/visits", status_code=status.HTTP_201_CREATED)
 def receive_visit(visit: Visit, request: Request, response: Response) -> dict[str, object]:
     try:
         valid_visit = visit.validate_bp_pair()
@@ -133,7 +154,7 @@ def receive_visit(visit: Visit, request: Request, response: Response) -> dict[st
     return _row_to_visit(stored)
 
 
-@router.get("/visits")
+@protected.get("/visits")
 def list_visits(
     request: Request,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
@@ -151,7 +172,7 @@ def list_visits(
     return [_row_to_visit(row) for row in rows]
 
 
-@router.delete("/visits/{visit_id}", status_code=status.HTTP_204_NO_CONTENT)
+@protected.delete("/visits/{visit_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_visit(visit_id: str, request: Request) -> Response:
     with connect(request.app.state.db_path) as connection:
         cursor = connection.execute("DELETE FROM visits WHERE id = ?", (visit_id,))

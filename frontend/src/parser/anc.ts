@@ -17,7 +17,14 @@ export function extractPatientName(text: string): string | null {
   return name.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 
-export function extractPregnancyMonth(text: string): { value: number | null; flag: boolean } {
+/** True for ranges such as "5 se 6 mahine" or "5 ya 6 months", which must not become one number. */
+export function hasMonthRange(text: string): boolean {
+  return /\b\d\s+(?:se|ya|or|to|-|aur|से|या)\s+\d\s+(?:mahine|mahina|महीने|महीना|month|months)\b/.test(text)
+    || /\b\d\s*-\s*\d\s+(?:mahine|mahina|महीने|महीना|month|months)/.test(text);
+}
+
+export function extractPregnancyMonth(text: string): { value: number | null; flag: boolean; range?: boolean } {
+  if (hasMonthRange(text)) return { value: null, flag: false, range: true };
   const tokens = text.split(" ");
   for (let i = 0; i < tokens.length; i++) {
     if (["mahine", "mahina", "महीने", "महीना", "month", "months"].includes(tokens[i])) {
@@ -56,12 +63,58 @@ export function extractBloodPressure(text: string): { systolic: number | null; d
   return { systolic, diastolic, unusual };
 }
 
+// High BP in pregnancy: systolic >= 140 or diastolic >= 90. Flag only; never diagnose.
+export function isHighPregnancyBP(systolic: number | null, diastolic: number | null): boolean {
+  return (systolic !== null && systolic >= 140) || (diastolic !== null && diastolic >= 90);
+}
+
+// Recompute BP-related flags from the current fields, keeping any other flags.
+export function withBPFlags(
+  flags: string[],
+  fields: { bpSystolic: number | null; bpDiastolic: number | null },
+): string[] {
+  const kept = flags.filter((flag) => flag !== "bp_unusual" && flag !== "bp_high_pregnancy");
+  const { bpSystolic: systolic, bpDiastolic: diastolic } = fields;
+  if (systolic === null || diastolic === null) return kept;
+  const unusual = systolic < 60 || systolic > 250 || diastolic < 40 || diastolic > 150 ||
+    systolic >= 200 || diastolic >= 120;
+  if (unusual) return [...kept, "bp_unusual"];
+  if (isHighPregnancyBP(systolic, diastolic)) return [...kept, "bp_high_pregnancy"];
+  return kept;
+}
+
+const negationWords = new Set(["nahi", "nahin", "nahee", "नहीं", "नही"]);
+// A mention ends at a "given" verb, another medicine, or the next topic.
+const medicineStopWords = new Set([
+  "agla", "agle", "अगला", "अगले", "bp", "बीपी", "checkup", "चेकअप",
+  "di", "diya", "dee", "दी", "दिया", "lagaya", "laga", "लगाया",
+  "iron", "ifa", "आयरन", "calcium", "कैल्शियम", "folic", "फोलिक", "tt", "टीटी",
+]);
+
+// True when the medicine mention is followed by a negation before the next topic,
+// e.g. "iron ki goli nahi di" or "calcium nahi diya".
+function isNegatedMention(text: string, pattern: RegExp): boolean {
+  const tokens = text.split(" ");
+  const index = tokens.findIndex((token) => pattern.test(token));
+  if (index < 0) return false;
+  for (const token of tokens.slice(index + 1, index + 5)) {
+    if (medicineStopWords.has(token)) return false;
+    if (negationWords.has(token)) return true;
+  }
+  return false;
+}
+
 export function extractMedicines(text: string): string[] {
   const medicines: string[] = [];
-  if (/(?:\biron\b|ifa|आयरन)/.test(text)) medicines.push("iron");
-  if (/(?:\bcalcium\b|कैल्शियम)/.test(text)) medicines.push("calcium");
-  if (/(?:\bfolic\b|फोलिक)/.test(text)) medicines.push("folic acid");
-  if (/(?:\btt\b|टीटी)/.test(text) && /injection|इंजेक्शन/.test(text)) medicines.push("TT injection");
+  const add = (name: string, mention: RegExp, token: RegExp) => {
+    if (mention.test(text) && !isNegatedMention(text, token)) medicines.push(name);
+  };
+  add("iron", /(?:\biron\b|ifa|आयरन)/, /^(?:iron|ifa|आयरन)$/);
+  add("calcium", /(?:\bcalcium\b|कैल्शियम)/, /^(?:calcium|कैल्शियम)$/);
+  add("folic acid", /(?:\bfolic\b|फोलिक)/, /^(?:folic|फोलिक)$/);
+  if (/(?:\btt\b|टीटी)/.test(text) && /injection|इंजेक्शन/.test(text) && !isNegatedMention(text, /^(?:injection|इंजेक्शन)$/)) {
+    medicines.push("TT injection");
+  }
   return [...new Set(medicines)];
 }
 

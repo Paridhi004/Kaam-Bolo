@@ -1,5 +1,6 @@
 import type { AnswerField, ParsedVisit } from "../types";
 import { skipWords } from "./config";
+import { withBPFlags } from "../parser/anc";
 
 export type ConversationStatus = "idle" | "heard" | "askingMissing" | "confirming" | "saved" | "cancelled";
 
@@ -24,6 +25,8 @@ export type ConversationEvent =
   | { type: "CONFIRM_YES"; confirmedAt: string }
   | { type: "CONFIRM_NO" }
   | { type: "FIX_FIELD"; field: AnswerField }
+  | { type: "EDIT_FIELDS"; fields: Partial<ParsedVisit["fields"]> }
+  | { type: "RESTORE"; state: ConversationState }
   | { type: "UNKNOWN_CONFIRMATION" }
   | { type: "CANCEL" }
   | { type: "RESET" };
@@ -89,6 +92,35 @@ export function conversationReducer(state: ConversationState, event: Conversatio
     };
   }
 
+  if (event.type === "RESTORE") {
+    if (state.status !== "idle" && state.status !== "cancelled") return state;
+    return { ...initialConversationState(), ...event.state, error: null };
+  }
+
+  if (event.type === "EDIT_FIELDS") {
+    if (state.status === "idle" || state.status === "cancelled" || state.status === "saved") return state;
+    const fields = { ...state.fields, ...event.fields };
+    const flags = withBPFlags(
+      state.flags.filter((flag) => (flag !== "month_out_of_range" && flag !== "month_range") || fields.pregnancyMonth === null),
+      fields,
+    );
+    const queue = missingAskQueue(fields);
+    if (state.status === "askingMissing") {
+      const currentQuestion = queue[0] ?? null;
+      return {
+        ...state,
+        fields,
+        flags,
+        askQueue: queue,
+        currentQuestion,
+        status: currentQuestion ? "askingMissing" : "confirming",
+        waitingForFieldChoice: false,
+        prompt: currentQuestion ? missingFieldPrompts[currentQuestion] : "",
+      };
+    }
+    return { ...state, fields, flags, waitingForFieldChoice: false, prompt: "" };
+  }
+
   if (event.type === "FIX_FIELD") {
     const queue = [event.field];
     return {
@@ -147,9 +179,14 @@ export function conversationReducer(state: ConversationState, event: Conversatio
     if (understood && event.fields) {
       const remaining = state.askQueue.slice(1);
       const currentQuestion = remaining[0] ?? null;
+      const fields = { ...state.fields, ...event.fields };
       return {
         ...state,
-        fields: { ...state.fields, ...event.fields },
+        fields,
+        flags: withBPFlags(
+          state.flags.filter((flag) => (flag !== "month_out_of_range" && flag !== "month_range") || fields.pregnancyMonth === null),
+          fields,
+        ),
         transcripts,
         askQueue: remaining,
         currentQuestion,

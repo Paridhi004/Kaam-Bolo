@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   CalendarCheck,
   CalendarDays,
@@ -15,7 +15,10 @@ import {
 } from "lucide-react";
 import type { ConversationState } from "../conversation";
 import { missingFieldPrompts } from "../conversation";
-import type { AnswerField, ParsedVisit } from "../types";
+import type { AnswerField, ParsedVisit, SavedVisit } from "../types";
+import { FollowUpsCard } from "../followups/FollowUpsCard";
+import type { PatientResolution } from "../patients/patients";
+import { EditDetailsForm } from "./EditDetailsForm";
 import type { VoiceProviderName } from "../voice/voiceProvider";
 
 type Language = "hi-IN" | "en-IN";
@@ -47,6 +50,51 @@ interface RecordScreenProps {
   saveError: string;
   successName: string;
   showDebug: boolean;
+  savedVisits: SavedVisit[];
+  patientResolution: PatientResolution;
+  needsPatientChoice: boolean;
+  chosenPatientId: string | null;
+  onChoosePatient: (patientId: string | "new") => void;
+  onEditFields: (fields: Partial<ParsedVisit["fields"]>) => void;
+}
+
+function formatShortDate(value: string | null): string {
+  if (!value) return "—";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(date);
+}
+
+function PatientChooser({
+  resolution,
+  onChoose,
+}: {
+  resolution: Extract<PatientResolution, { kind: "ambiguous" }>;
+  onChoose: (patientId: string | "new") => void;
+}) {
+  return (
+    <div className="patient-chooser" role="group" aria-label="Choose the patient">
+      {resolution.choices.map((patient, index) => (
+        <button type="button" key={patient.patientId} onClick={() => onChoose(patient.patientId)}>
+          <strong>{["Pehli", "Doosri", "Teesri", "Chauthi"][index] ?? index + 1}: {patient.patientName}</strong>
+          <span>
+            {patient.lastPregnancyMonth ? `${patient.lastPregnancyMonth} mahine · ` : ""}
+            Last visit {formatShortDate(patient.lastConfirmedAt)} · {patient.visitCount} visit{patient.visitCount === 1 ? "" : "s"}
+          </span>
+        </button>
+      ))}
+      <button type="button" className="is-new" onClick={() => onChoose("new")}>
+        <strong>Nayi mareez</strong>
+        <span>Is naam ki naya record banayein</span>
+      </button>
+    </div>
+  );
+}
+
+const wideScreenQuery = "(min-width: 900px)";
+
+function isWideScreen(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(wideScreenQuery).matches;
 }
 
 const intentLabels: Record<ParsedVisit["intent"], string> = {
@@ -80,26 +128,12 @@ function DetailRow({
       <Icon className="detail-icon" size={20} aria-hidden="true" />
       <div className="detail-copy">
         <div className="detail-label">{label}<span lang="hi">{hindi}</span></div>
-        <div className="detail-value">{missing ? "Jaankari baaki" : value}</div>
+        <div className="detail-value">{missing ? "Abhi nahi mila" : value}</div>
       </div>
       <span className="detail-status" aria-label={missing ? "Jaankari baaki" : "Jaankari mil gayi"}>
         {missing ? <Circle size={16} aria-hidden="true" /> : <Check size={18} aria-hidden="true" />}
         {missing && <span>baaki</span>}
       </span>
-    </div>
-  );
-}
-
-function SkeletonDetails() {
-  return (
-    <div className="details-list skeleton-list" aria-label="Visit details will appear here">
-      {[0, 1, 2, 3, 4].map((item) => (
-        <div className="detail-row skeleton-row" key={item} aria-hidden="true">
-          <span className="skeleton-icon" />
-          <span className="skeleton-copy"><i /><i /></span>
-          <span className="skeleton-status" />
-        </div>
-      ))}
     </div>
   );
 }
@@ -131,15 +165,26 @@ export function RecordScreen({
   saveError,
   successName,
   showDebug,
+  savedVisits,
+  patientResolution,
+  needsPatientChoice,
+  chosenPatientId,
+  onChoosePatient,
+  onEditFields,
 }: RecordScreenProps) {
-  const [typeOpen, setTypeOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [typeOpen, setTypeOpen] = useState(isWideScreen);
   const [examplesOpen, setExamplesOpen] = useState(false);
   const active = conversation.status !== "idle" && conversation.status !== "cancelled";
   const saved = conversation.status === "saved";
   const confirming = conversation.status === "confirming";
-  const hasDetails = active;
   const fields = conversation.fields;
   const transcript = conversation.transcripts[conversation.transcripts.length - 1];
+
+  // Close the editor whenever the visit is saved, cancelled or a new one starts.
+  useEffect(() => {
+    if (!active || saved) setEditing(false);
+  }, [active, saved]);
 
   function submitTyped(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -234,7 +279,29 @@ export function RecordScreen({
             <button type="button" onClick={() => onFixField("nextVisit")}>Agla checkup</button>
           </div>
         )}
-        {confirming && !conversation.waitingForFieldChoice && (
+        {needsPatientChoice && patientResolution.kind === "ambiguous" && (
+          <PatientChooser resolution={patientResolution} onChoose={onChoosePatient} />
+        )}
+        {confirming && !conversation.waitingForFieldChoice && !needsPatientChoice && (
+          <>
+          {patientResolution.kind === "existing" && !chosenPatientId && (
+            <p className="patient-note">Purani mareez: pichhli visit {formatShortDate(patientResolution.patient.lastConfirmedAt)} ko.</p>
+          )}
+          {chosenPatientId && (() => {
+            const chosen = patientResolution.kind === "ambiguous"
+              ? patientResolution.choices.find((patient) => patient.patientId === chosenPatientId)
+              : undefined;
+            return (
+              <p className="patient-note">
+                {chosen
+                  ? `Chuni gayi: ${chosen.patientName}${chosen.lastPregnancyMonth ? `, ${chosen.lastPregnancyMonth} mahine` : ""} (pichhli visit ${formatShortDate(chosen.lastConfirmedAt)})`
+                  : "Nayi mareez ka record banega."}
+              </p>
+            );
+          })()}
+          {patientResolution.kind === "new" && !chosenPatientId && (
+            <p className="patient-note">Nayi mareez ka record banega.</p>
+          )}
           <div className="confirm-actions">
             <button type="button" className="button-primary" onClick={onConfirmYes}>
               <Check size={20} aria-hidden="true" /> Haan, save karo
@@ -243,21 +310,32 @@ export function RecordScreen({
               Nahi, badlo
             </button>
           </div>
+          </>
         )}
         {active && !saved && (
           <button type="button" className="quiet-button cancel-draft" onClick={onCancelDraft}>Cancel</button>
         )}
       </section>
 
+      <div className="record-side">
       <section className="details-card" aria-labelledby="details-heading">
         <div className="card-heading">
           <div><h2 id="details-heading">Collected details</h2><p>Visit ki jaankari</p></div>
+          {active && !saved && !editing && (
+            <button type="button" className="edit-toggle" onClick={() => setEditing(true)}>Edit</button>
+          )}
           {showDebug && result && <span className="debug-label">parseSource: {result.parseSource}</span>}
         </div>
-        {!hasDetails ? (
-          <SkeletonDetails />
-        ) : (
-          <div className="details-list">
+        {editing && active && !saved && (
+          <EditDetailsForm
+            fields={fields}
+            onSave={(changes) => { onEditFields(changes); setEditing(false); }}
+            onCancel={() => setEditing(false)}
+          />
+        )}
+        {!active && <p className="details-hint">Bolne ya likhne ke baad yeh jaankari apne aap bharegi.</p>}
+        {!(editing && active && !saved) && (
+          <div className={`details-list${active ? "" : " is-idle"}`}>
             <DetailRow icon={UserRound} label="Name" hindi="Naam" value={fields.patientName} missing={!fields.patientName} />
             <DetailRow icon={CalendarDays} label="Pregnancy month" hindi="Mahina" value={fields.pregnancyMonth} missing={fields.pregnancyMonth === null} />
             <DetailRow
@@ -275,7 +353,7 @@ export function RecordScreen({
         {conversation.flags.length > 0 && conversation.flags.map((flag) => (
           <div className="review-flags" role="status" key={flag}>
             <CircleAlert size={18} aria-hidden="true" />
-            <span>{flag === "bp_unusual" ? "BP ko ek baar phir check karein." : flag === "month_out_of_range" ? "Garbh ke mahine ko check karein." : "Ek jaankari dobara check karein."}</span>
+            <span>{flag === "bp_unusual" ? "BP ko ek baar phir check karein." : flag === "bp_high_pregnancy" ? "BP zyada hai, ANM ko turant batayein." : flag === "month_out_of_range" ? "Garbh ke mahine ko check karein." : flag === "month_range" ? "Mahina pakka nahi bataya gaya. Ek number batayein." : "Ek jaankari dobara check karein."}</span>
           </div>
         ))}
         {showDebug && result && <p className="debug-detail">Intent: {result.intent} · Source: {result.parseSource}</p>}
@@ -289,6 +367,8 @@ export function RecordScreen({
         </section>
       )}
       {saveError && <p className="error-message" role="alert">{saveError}</p>}
+      <FollowUpsCard visits={savedVisits} />
+      </div>
 
       <details className="disclosure-card" open={typeOpen} onToggle={(event) => setTypeOpen(event.currentTarget.open)}>
         <summary><span>Type instead <small lang="hi">Likhkar bhejein</small></span><span className="disclosure-plus" aria-hidden="true">+</span></summary>

@@ -16,6 +16,17 @@ Open [http://localhost:8080](http://localhost:8080). No `.env` file or API key i
 
 The microphone and browser speech recognition work in Chrome on `localhost` or an HTTPS origin only. Browser speech recognition requires an internet connection. Saving confirmed visits works offline because records are stored on the device.
 
+## What it does
+
+- **Speak or type a visit** in Hindi, English or a mix. Kaam Bolo pulls out the patient, pregnancy month, BP, medicines and next checkup, asks only for what is missing, reads it back, and saves only after "haan".
+- **"Kaunsi Sunita?"** Every patient has a stable ID. If two saved patients share a name, the app asks which one (by voice or tap) before saving.
+- **Safety checks:** BP of 140/90 or above in pregnancy shows a warning to tell the ANM (flag only, never a diagnosis). Implausible values, month ranges ("5 se 6 mahine") and medicines that were *not* given ("iron nahi di") are handled instead of guessed.
+- **Edit anything** on the review card without starting over.
+- **Aaj kiske ghar jaana hai:** overdue, today's and upcoming follow-ups from each patient's latest visit.
+- **Claims:** monthly earnings and a printable/CSV claim from the same calculation (illustrative rates only).
+- **Works offline:** visits save to the device, unfinished visits are autosaved, the app opens with no network after the first visit, and records sync when the server is reachable.
+- **Every screen size:** phone layout, wider tablet card, and a sidebar + two-column workspace on laptops.
+
 ## Try the demo
 
 Use the **Load demo data** button to create eight explicitly fictional local records (six complete and two incomplete). **Clear demo data** removes only those demo records. Then try these example sentences in the visit recorder:
@@ -75,12 +86,20 @@ Optional environment variables and safe defaults are listed in [`.env.example`](
 
 Sarvam defaults are STT `saaras:v3` in `codemix` mode and TTS `bulbul:v3` with speaker `shubh`. They can be changed with `SARVAM_STT_MODEL`, `SARVAM_STT_MODE`, `SARVAM_TTS_MODEL`, and `SARVAM_TTS_VOICE`. Recordings stop after 25 seconds to stay below Sarvam REST's 30-second limit. If Sarvam is unavailable during a voice operation, the app falls back to browser speech.
 
+## Security and production notes
+
+- **API access token (optional):** set `API_TOKEN` in `.env` to require `Authorization: Bearer <token>` on every `/api/visits` request. Enter the same token in the app under *Sync status → Server access token*. Leave it empty only for demos with made-up data.
+- **Web server hardening:** nginx sends a Content-Security-Policy, `X-Frame-Options: DENY`, a permissions policy that allows only the microphone, no-referrer, gzip, and long-lived caching for hashed assets. API responses are `no-store`.
+- **Data:** SQLite with additive, idempotent migrations (for example, `patient_id` on older databases). The backend container runs as a non-root user.
+- **CI:** GitHub Actions runs frontend tests and build, backend tests, and a `docker compose up` smoke test with no `.env` and no keys.
+
 ## Limitations
 
-- There is no authentication or authorization. Use made-up patient data only; do not enter real patient information.
+- There are no individual user accounts: `API_TOKEN` is one shared token per server. Use made-up patient data only until per-worker login and audit logs are added.
 - Incentive rates are illustrative and are not official benefit or payment guidance.
 - The rule-based parser is tuned to a few sentence patterns, and name extraction is simple; review every parsed record before confirming it.
-- Browser speech recognition requires internet access even though locally saved visits do not.
+- Browser speech recognition requires internet access even though saving and opening the app do not. Offline, use typing.
+- Some screens are still in Hinglish when English is selected.
 
 ## Architecture
 

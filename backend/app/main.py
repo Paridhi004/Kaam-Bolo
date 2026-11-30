@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from app import config
 from app.db import create_tables
 from app.routes.voice import router as voice_router
+from app.routes.visits import protected as protected_visits_router
 from app.routes.visits import router as visits_router
 
 
@@ -27,9 +28,18 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         allow_origins=config.CORS_ORIGINS,
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Authorization"],
     )
     application.include_router(visits_router)
+    application.include_router(protected_visits_router)
+
+    @application.middleware("http")
+    async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Cache-Control", "no-store")
+        return response
     application.include_router(voice_router)
 
     @application.exception_handler(Exception)

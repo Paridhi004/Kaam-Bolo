@@ -21,6 +21,9 @@ class Visit(BaseModel):
     patient_name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
     ]
+    patient_id: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+    ] | None = None
     pregnancy_month: int | None = Field(default=None, ge=1, le=9)
     bp_systolic: int | None = Field(default=None, ge=60, le=250)
     bp_diastolic: int | None = Field(default=None, ge=40, le=150)

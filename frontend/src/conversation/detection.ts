@@ -1,10 +1,30 @@
 import type { AnswerField } from "../types";
 import { noWords, yesWords } from "./config";
 
+function tokenize(text: string): string[] {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-zऀ-ॿ0-9]+/g, " ")
+    .split(" ")
+    .filter(Boolean);
+}
+
+// True when every word of `phrase` appears in `tokens` as consecutive whole words.
+function containsPhrase(tokens: string[], phrase: string): boolean {
+  const words = tokenize(phrase);
+  if (!words.length) return false;
+  for (let i = 0; i + words.length <= tokens.length; i++) {
+    if (words.every((word, offset) => tokens[i + offset] === word)) return true;
+  }
+  return false;
+}
+
 export function detectYesNo(answer: string): "yes" | "no" | "unknown" {
-  const normalized = answer.trim().toLowerCase();
-  if (yesWords.some((word) => normalized === word || normalized.includes(word))) return "yes";
-  if (noWords.some((word) => normalized === word || normalized.includes(word))) return "no";
+  const tokens = tokenize(answer);
+  // Negation wins: "theek nahi hai" or "nahi, galat hai" must never confirm a visit.
+  if (noWords.some((word) => containsPhrase(tokens, word))) return "no";
+  if (yesWords.some((word) => containsPhrase(tokens, word))) return "yes";
   return "unknown";
 }
 

@@ -1,11 +1,14 @@
+import { useState } from "react";
 import {
   CalendarDays,
+  Search,
   Check,
   CircleAlert,
   ClipboardList,
   Trash2,
 } from "lucide-react";
 import type { SavedVisit } from "../types";
+import { filterVisits, visitFilterLabels, type VisitFilter } from "../visits/filter";
 
 interface VisitsScreenProps {
   visits: SavedVisit[];
@@ -59,7 +62,10 @@ export function VisitsScreen({
   onConfirmDelete,
   onCancelDelete,
 }: VisitsScreenProps) {
-  const orderedVisits = [...visits].sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt));
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<VisitFilter>("all");
+  const allVisits = [...visits].sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt));
+  const orderedVisits = filterVisits(allVisits, query, filter);
 
   return (
     <section className="visits-screen" aria-labelledby="visits-heading">
@@ -68,9 +74,37 @@ export function VisitsScreen({
         <span className="count-pill">{visits.length}</span>
       </header>
 
+      {loaded && allVisits.length > 0 && (
+        <div className="visit-tools">
+          <label className="search-box">
+            <Search size={18} aria-hidden="true" />
+            <span className="visually-hidden">Search visits</span>
+            <input
+              type="search"
+              placeholder="Naam, dawai ya baat se dhoondhein"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <div className="filter-chips" role="group" aria-label="Filter visits">
+            {(Object.keys(visitFilterLabels) as VisitFilter[]).map((key) => (
+              <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                {visitFilterLabels[key]}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {!loaded ? (
         <div className="loading-list" role="status" aria-label="Loading saved visits">
           <i /><i /><i />
+        </div>
+      ) : allVisits.length > 0 && orderedVisits.length === 0 ? (
+        <div className="empty-state">
+          <span className="empty-icon"><Search size={26} aria-hidden="true" /></span>
+          <h2>Koi visit nahi mili</h2>
+          <p>Search ya filter badal kar dekhein.</p>
         </div>
       ) : orderedVisits.length === 0 ? (
         <div className="empty-state">

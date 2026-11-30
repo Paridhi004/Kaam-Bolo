@@ -25,11 +25,13 @@ import {
 } from "../conversation";
 import type { AnswerField } from "../types";
 import { deleteVisit, listVisits, retryRejected, saveVisit } from "../db";
-import { deleteRemoteVisit, syncPending } from "../sync";
+import { deleteRemoteVisit, getApiToken, setApiToken, syncPending } from "../sync";
 import type { SyncSummary } from "../sync";
 import { buildClaimCsv, buildMonthlySummary } from "../claims";
 import { ClaimScreen, EarningsCard } from "../claims/ClaimViews";
 import { RecordScreen } from "../components/RecordScreen";
+import { clearDraft, loadDraft, persistDraft } from "../conversation/draft";
+import { interpretPatientChoice, newPatientId, normalizeName, resolvePatient } from "../patients/patients";
 import { VisitsScreen } from "../components/VisitsScreen";
 import { clearDemoData, loadDemoData } from "../demo/demoData";
 import { incentiveConfig, incentiveConfigWarning } from "../incentives/config";
@@ -124,6 +126,18 @@ export default function Home() {
   const [voiceFallback, setVoiceFallback] = useState(false);
   const [voiceProviderName, setVoiceProviderName] = useState<VoiceProviderName>(getActiveVoiceProviderName());
   const [isTypedFlow, setIsTypedFlow] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState(getApiToken);
+  const [tokenSaved, setTokenSaved] = useState(false);
+  const [patientChoice, setPatientChoice] = useState<{ name: string; patientId: string } | null>(null);
+  const [pendingDraft, setPendingDraft] = useState(() => loadDraft());
+
+  useEffect(() => {
+    // Do not overwrite a stored draft before the user has decided whether to resume it.
+    if (pendingDraft && (conversation.status === "idle" || conversation.status === "cancelled")) return;
+    // Starting a new visit replaces the old draft, so stop offering it.
+    if (pendingDraft) setPendingDraft(null);
+    persistDraft(conversation);
+  }, [conversation, pendingDraft]);
   const [isOnline, setIsOnline] = useState(typeof navigator === "undefined" || navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSummary, setSyncSummary] = useState<SyncSummary>({ sent: 0, accepted: 0, rejected: 0, status: "idle" });
@@ -245,9 +259,24 @@ export default function Home() {
     document.documentElement.lang = language === "hi-IN" ? "hi" : "en";
   }, [language]);
 
-  const spokenPrompt = conversation.status === "confirming" && !conversation.waitingForFieldChoice
-    ? buildReadback(conversation.fields, language, conversation.flags)
-    : conversation.prompt;
+  const patientResolution = resolvePatient(conversation.fields.patientName, savedVisits);
+  const chosenPatientId = patientChoice && conversation.fields.patientName
+    && normalizeName(patientChoice.name) === normalizeName(conversation.fields.patientName)
+    ? patientChoice.patientId
+    : null;
+  const needsPatientChoice = conversation.status === "confirming"
+    && !conversation.waitingForFieldChoice
+    && patientResolution.kind === "ambiguous"
+    && !chosenPatientId;
+  const patientChoicePrompt = patientResolution.kind === "ambiguous"
+    ? `${conversation.fields.patientName} naam ki ${patientResolution.choices.length} mareez hain. Kaunsi ${conversation.fields.patientName}? ${patientResolution.choices.map((_, index) => ["Pehli", "Doosri", "Teesri", "Chauthi"][index] ?? `${index + 1}`).join(", ")}, ya nayi mareez?`
+    : "";
+
+  const spokenPrompt = needsPatientChoice
+    ? patientChoicePrompt
+    : conversation.status === "confirming" && !conversation.waitingForFieldChoice
+      ? buildReadback(conversation.fields, language, conversation.flags)
+      : conversation.prompt;
 
   const now = new Date();
   const currentMonthSummary = buildMonthlySummary(
@@ -289,7 +318,7 @@ export default function Home() {
   useEffect(() => {
     if (!spokenPrompt || conversation.status === "idle" || conversation.status === "saved" || conversation.status === "cancelled") return;
     if (isTypedFlow) return;
-    if (language === "hi-IN" && conversation.status === "confirming" && !conversation.waitingForFieldChoice) {
+    if (language === "hi-IN" && conversation.status === "confirming" && !conversation.waitingForFieldChoice && !needsPatientChoice) {
       void speakText(
         buildReadback(conversation.fields, language, conversation.flags, "devanagari"),
         spokenPrompt,
@@ -395,6 +424,16 @@ export default function Home() {
       return;
     }
 
+    if (needsPatientChoice && patientResolution.kind === "ambiguous") {
+      const choice = interpretPatientChoice(answer, patientResolution.choices.length);
+      if (choice === null) {
+        setSaveError("Pehli, doosri, ya nayi mareez bolein, ya neeche button dabayein.");
+        return;
+      }
+      choosePatient(choice === "new" ? "new" : patientResolution.choices[choice].patientId);
+      return;
+    }
+
     if (conversation.status === "confirming") {
       const decision = detectYesNo(answer);
       if (decision === "yes") void confirmYes();
@@ -432,16 +471,32 @@ export default function Home() {
     }
   }
 
+  function choosePatient(patientId: string | "new") {
+    if (!conversation.fields.patientName) return;
+    setSaveError("");
+    setPatientChoice({
+      name: conversation.fields.patientName,
+      patientId: patientId === "new" ? newPatientId() : patientId,
+    });
+  }
+
   async function confirmYes() {
     if (!conversation.fields.patientName) {
       setSaveError("Patient name is required before saving.");
       return;
     }
+    if (needsPatientChoice) {
+      setSaveError("Pehle chunein kaunsi mareez hai.");
+      return;
+    }
+    const patientId = chosenPatientId
+      ?? (patientResolution.kind === "existing" ? patientResolution.patient.patientId : newPatientId());
     const savedAt = new Date();
     const visit: SavedVisit = {
       id: crypto.randomUUID(),
       visitType: "anc",
       patientName: conversation.fields.patientName,
+      patientId,
       pregnancyMonth: conversation.fields.pregnancyMonth,
       bpSystolic: conversation.fields.bpSystolic,
       bpDiastolic: conversation.fields.bpDiastolic,
@@ -473,6 +528,7 @@ export default function Home() {
     setListening(false);
     setSuccessName("");
     setSaveError("");
+    setPatientChoice(null);
     dispatch({ type: "CANCEL" });
   }
 
@@ -482,6 +538,7 @@ export default function Home() {
     setSuccessName("");
     setSaveError("");
     setIsTypedFlow(false);
+    setPatientChoice(null);
     dispatch({ type: "RESET" });
   }
 
@@ -600,6 +657,17 @@ export default function Home() {
             onDownloadCsv={downloadClaimCsv}
           />
         ) : activeTab === "record" ? (
+          <>
+          {pendingDraft && (
+            <div className="draft-banner" role="status">
+              <div>
+                <strong>Adhoori visit mili</strong>
+                <span>{pendingDraft.state.fields.patientName ?? "Bina naam"} · {new Date(pendingDraft.savedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
+              </div>
+              <button type="button" className="button-primary" onClick={() => { dispatch({ type: "RESTORE", state: pendingDraft.state }); setIsTypedFlow(true); setPendingDraft(null); }}>Jaari rakhein</button>
+              <button type="button" className="button-outline" onClick={() => { clearDraft(); setPendingDraft(null); }}>Hatayein</button>
+            </div>
+          )}
           <RecordScreen
             dateLabel={dateLabel}
             language={language}
@@ -627,7 +695,14 @@ export default function Home() {
             saveError={saveError}
             successName={successName}
             showDebug={showDebug}
+            savedVisits={savedVisits}
+            patientResolution={patientResolution}
+            needsPatientChoice={needsPatientChoice}
+            chosenPatientId={chosenPatientId}
+            onChoosePatient={choosePatient}
+            onEditFields={(fields) => dispatch({ type: "EDIT_FIELDS", fields })}
           />
+          </>
         ) : activeTab === "visits" ? (
           <VisitsScreen
             visits={savedVisits}
@@ -677,6 +752,28 @@ export default function Home() {
               <WifiOff size={17} aria-hidden="true" />
               Aapke records is phone par surakshit hain. Sync hone par server par copy banegi.
             </p>
+            <details className="token-settings">
+              <summary>Server access token <small>(optional)</small></summary>
+              <form
+                className="token-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setApiToken(tokenDraft);
+                  setTokenSaved(true);
+                  void performSync();
+                }}
+              >
+                <label htmlFor="api-token">Needed only if your server has API_TOKEN set. Stored on this device.</label>
+                <input
+                  id="api-token"
+                  type="password"
+                  autoComplete="off"
+                  value={tokenDraft}
+                  onChange={(event) => { setTokenDraft(event.target.value); setTokenSaved(false); }}
+                />
+                <button type="submit" className="button-outline">{tokenSaved ? "Saved" : "Save token"}</button>
+              </form>
+            </details>
             <div className="sheet-actions">
               <button type="button" className="button-primary" disabled={isSyncing} onClick={() => void performSync()}>
                 <RefreshCw size={18} aria-hidden="true" /> {isSyncing ? "Syncing..." : "Sync now"}
