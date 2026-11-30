@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MonthlyClaimSummary } from "../../claims";
-import { buildClaimSpeech, buildEarningsSpeech } from "../speech";
+import { buildClaimSpeech, buildEarningsPresentation, buildEarningsSpeech } from "../speech";
 
 function summary(overrides: Partial<MonthlyClaimSummary> = {}): MonthlyClaimSummary {
   return {
@@ -23,6 +23,23 @@ describe("spoken monthly summaries", () => {
     );
     expect(buildEarningsSpeech(summary({ ineligibleVisits: 0 }))).toBe(
       "Is mahine 2 visit ginti mein hain. Andaaz se 200 rupaye bante hain. Yeh sirf andaaza hai.",
+    );
+  });
+
+  it("keeps the earnings card summary and spoken counts tied to the same summary", () => {
+    const monthlySummary = summary({
+      totalVisits: 3,
+      eligibleVisits: 3,
+      ineligibleVisits: 0,
+      estimatedAmount: 300,
+    });
+    const presentation = buildEarningsPresentation(monthlySummary);
+
+    expect(presentation.summary).toBe(monthlySummary);
+    expect(presentation.summary.eligibleVisits).toBe(3);
+    expect(presentation.summary.ineligibleVisits).toBe(0);
+    expect(presentation.speech).toBe(
+      "Is mahine 3 visit ginti mein hain. Andaaz se 300 rupaye bante hain. Yeh sirf andaaza hai.",
     );
   });
 

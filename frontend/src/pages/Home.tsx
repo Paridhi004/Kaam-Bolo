@@ -1,8 +1,15 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import {
+  Check,
+  List,
+  Mic,
+  RefreshCw,
+  Wallet,
+  WifiOff,
+  X,
+} from "lucide-react";
 import type { ParsedVisit, SavedVisit } from "../types";
 import { parseUtterance } from "../parser";
-import { sampleSentences } from "../parser/sampleSentences";
-import { getVoiceProvider } from "../voice/voiceProvider";
 import {
   buildReadback,
   detectField,
@@ -10,30 +17,98 @@ import {
   isSkipAnswer,
   conversationReducer,
   initialConversationState,
-  missingFieldPrompts,
   parseBPAnswer,
   parseMedicinesAnswer,
   parseMonthAnswer,
   parseNameAnswer,
   parseNextVisitAnswer,
 } from "../conversation";
+import type { AnswerField } from "../types";
 import { deleteVisit, listVisits, retryRejected, saveVisit } from "../db";
 import { deleteRemoteVisit, syncPending } from "../sync";
 import type { SyncSummary } from "../sync";
 import { buildClaimCsv, buildMonthlySummary } from "../claims";
 import { ClaimScreen, EarningsCard } from "../claims/ClaimViews";
+import { RecordScreen } from "../components/RecordScreen";
+import { VisitsScreen } from "../components/VisitsScreen";
 import { clearDemoData, loadDemoData } from "../demo/demoData";
 import { incentiveConfig, incentiveConfigWarning } from "../incentives/config";
-import { buildClaimSpeech, buildEarningsSpeech } from "../incentives/speech";
+import { buildClaimSpeech, buildEarningsPresentation } from "../incentives/speech";
+import { getVoiceProvider } from "../voice/voiceProvider";
 
-type ListeningState = "idle" | "listening";
+type Language = "hi-IN" | "en-IN";
+type AppTab = "record" | "visits" | "earnings";
+const intentLabels: Record<ParsedVisit["intent"], string> = {
+  record_visit: "Visit record",
+  make_claim: "Claim",
+  check_earnings: "Kamai",
+};
+
+function formatLocalDateTime(value: string | null): string {
+  if (!value) return "Abhi tak sync nahi hua";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "Abhi tak sync nahi hua";
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date).replace(/\b(am|pm)\b/gi, (part) => part.toUpperCase());
+}
+
+function BrandMark() {
+  return (
+    <span className="brand-lockup">
+      <span className="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="21" height="21" fill="none">
+          <path d="M12 8.5a4 4 0 0 1 8 0v7a4 4 0 0 1-8 0v-7Z" stroke="currentColor" strokeWidth="2" />
+          <path d="M8.5 15.5v.5a7.5 7.5 0 0 0 15 0v-.5M16 23.5V27m-4 0h8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      </span>
+      <span>Kaam Bolo</span>
+    </span>
+  );
+}
+
+function statusPresentation(
+  online: boolean,
+  syncing: boolean,
+  waiting: number,
+  failed: number,
+  serverUnavailable: boolean,
+): { label: string; tone: string } {
+  if (!online) return { label: "Offline", tone: "offline" };
+  if (failed > 0) return { label: `${failed} needs attention`, tone: "attention" };
+  if (waiting > 0) return { label: `${waiting} waiting`, tone: "waiting" };
+  if (serverUnavailable) return { label: "Offline", tone: "offline" };
+  if (syncing) return { label: "Syncing", tone: "syncing" };
+  return { label: "Synced", tone: "synced" };
+}
+
+function TabBar({ activeTab, onSelect }: { activeTab: AppTab; onSelect: (tab: AppTab) => void }) {
+  return (
+    <nav className="bottom-tabs" aria-label="Main navigation">
+      <button type="button" className={activeTab === "record" ? "is-active" : ""} aria-current={activeTab === "record" ? "page" : undefined} onClick={() => onSelect("record")}>
+        <Mic size={24} strokeWidth={2} aria-hidden="true" /><span>Record</span>
+      </button>
+      <button type="button" className={activeTab === "visits" ? "is-active" : ""} aria-current={activeTab === "visits" ? "page" : undefined} onClick={() => onSelect("visits")}>
+        <List size={24} strokeWidth={2} aria-hidden="true" /><span>Visits</span>
+      </button>
+      <button type="button" className={activeTab === "earnings" ? "is-active" : ""} aria-current={activeTab === "earnings" ? "page" : undefined} onClick={() => onSelect("earnings")}>
+        <Wallet size={24} strokeWidth={2} aria-hidden="true" /><span>Earnings</span>
+      </button>
+    </nav>
+  );
+}
 
 export default function Home() {
-  const [language, setLanguage] = useState<"hi-IN" | "en-IN">("hi-IN");
+  const [language, setLanguage] = useState<Language>("hi-IN");
+  const [activeTab, setActiveTab] = useState<AppTab>("record");
   const [typedText, setTypedText] = useState("");
   const [conversation, dispatch] = useReducer(conversationReducer, undefined, initialConversationState);
   const [result, setResult] = useState<ParsedVisit | null>(null);
-  const [listening, setListening] = useState<ListeningState>("idle");
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [savedVisits, setSavedVisits] = useState<SavedVisit[]>([]);
   const [saveError, setSaveError] = useState("");
   const [successName, setSuccessName] = useState("");
@@ -50,12 +125,30 @@ export default function Home() {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   });
-  const [earningsSpeech, setEarningsSpeech] = useState("");
   const [claimSpeech, setClaimSpeech] = useState("");
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoMessage, setDemoMessage] = useState("");
-  const voiceProvider = getVoiceProvider();
+  const [syncSheetOpen, setSyncSheetOpen] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const voiceSequence = useRef(0);
+  const voiceProvider = useRef(getVoiceProvider()).current;
   const voiceNotice = voiceProvider.getSpeakNotice(language);
+  const showDebug = new URLSearchParams(window.location.search).get("debug") === "1";
+  async function speakText(text: string) {
+    const sequence = ++voiceSequence.current;
+    setSpeaking(true);
+    try {
+      await voiceProvider.speak(text, language);
+    } finally {
+      if (sequence === voiceSequence.current) setSpeaking(false);
+    }
+  }
+
+  function cancelSpeech() {
+    voiceSequence.current += 1;
+    voiceProvider.cancelSpeech();
+    setSpeaking(false);
+  }
 
   async function refreshVisits() {
     try {
@@ -109,6 +202,10 @@ export default function Home() {
     };
   }, []);
 
+  useEffect(() => {
+    document.documentElement.lang = language === "hi-IN" ? "hi" : "en";
+  }, [language]);
+
   const spokenPrompt = conversation.status === "confirming" && !conversation.waitingForFieldChoice
     ? buildReadback(conversation.fields, language, conversation.flags)
     : conversation.prompt;
@@ -120,6 +217,7 @@ export default function Home() {
     now.getFullYear(),
     now.getMonth() + 1,
   );
+  const currentMonthEarnings = buildEarningsPresentation(currentMonthSummary);
   const [claimYearText, claimMonthText] = claimMonth.split("-");
   const claimYear = Number(claimYearText);
   const selectedClaimMonth = Number(claimMonthText);
@@ -137,21 +235,33 @@ export default function Home() {
   useEffect(() => {
     if (intentRequest === 0 || !visitsLoaded || !result) return;
     if (result.intent === "check_earnings") {
-      const sentence = buildEarningsSpeech(currentMonthSummary);
       setClaimOpen(false);
-      setEarningsSpeech(sentence);
-      void voiceProvider.speak(sentence, language);
+      setActiveTab("earnings");
+      void speakText(currentMonthEarnings.speech);
     } else if (result.intent === "make_claim") {
       const sentence = buildClaimSpeech(claimSummary);
       setClaimOpen(true);
+      setActiveTab("earnings");
       setClaimSpeech(sentence);
-      void voiceProvider.speak(sentence, language);
+      void speakText(sentence);
     }
   }, [intentRequest, visitsLoaded, language]);
+
+  useEffect(() => {
+    if (!spokenPrompt || conversation.status === "idle" || conversation.status === "saved" || conversation.status === "cancelled") return;
+    if (isTypedFlow) return;
+    void speakText(spokenPrompt);
+  }, [spokenPrompt, conversation.status, language, isTypedFlow]);
 
   function openClaim() {
     setClaimSpeech(buildClaimSpeech(claimSummary));
     setClaimOpen(true);
+    setActiveTab("earnings");
+  }
+
+  function selectTab(tab: AppTab) {
+    setActiveTab(tab);
+    if (tab !== "earnings") setClaimOpen(false);
   }
 
   function updateClaimMonth(value: string) {
@@ -205,12 +315,6 @@ export default function Home() {
     }
   }
 
-  useEffect(() => {
-    if (!spokenPrompt || conversation.status === "idle" || conversation.status === "saved" || conversation.status === "cancelled") return;
-    if (isTypedFlow) return;
-    void voiceProvider.speak(spokenPrompt, language);
-  }, [spokenPrompt, conversation.status, language, isTypedFlow]);
-
   function startTyped(text: string) {
     setIsTypedFlow(true);
     setTypedText(text);
@@ -222,8 +326,11 @@ export default function Home() {
     if (conversation.status === "idle" || conversation.status === "cancelled") {
       const parsed = parseUtterance(text);
       setResult(parsed);
-      if (parsed.intent === "record_visit") dispatch({ type: "HEARD", visit: parsed });
-      else if (parsed.intent === "make_claim" || parsed.intent === "check_earnings") {
+      if (parsed.intent === "record_visit") {
+        setActiveTab("record");
+        setClaimOpen(false);
+        dispatch({ type: "HEARD", visit: parsed });
+      } else if (parsed.intent === "make_claim" || parsed.intent === "check_earnings") {
         setIntentRequest((request) => request + 1);
       }
       return;
@@ -284,7 +391,7 @@ export default function Home() {
       setSaveError("Patient name is required before saving.");
       return;
     }
-    const now = new Date();
+    const savedAt = new Date();
     const visit: SavedVisit = {
       id: crypto.randomUUID(),
       visitType: "anc",
@@ -298,8 +405,8 @@ export default function Home() {
       rawTranscript: conversation.transcripts.join(" | "),
       transcripts: conversation.transcripts,
       parseSource: "rules",
-      confirmedAt: now.toISOString(),
-      createdAt: now.toISOString(),
+      confirmedAt: savedAt.toISOString(),
+      createdAt: savedAt.toISOString(),
       synced: false,
     };
     try {
@@ -316,8 +423,8 @@ export default function Home() {
 
   function cancelDraft() {
     voiceProvider.stopListening();
-    voiceProvider.cancelSpeech();
-    setListening("idle");
+    cancelSpeech();
+    setListening(false);
     setSuccessName("");
     setSaveError("");
     dispatch({ type: "CANCEL" });
@@ -328,35 +435,36 @@ export default function Home() {
     setTypedText("");
     setSuccessName("");
     setSaveError("");
+    setIsTypedFlow(false);
     dispatch({ type: "RESET" });
   }
 
   async function toggleMic() {
-    if (listening === "listening") {
+    if (listening) {
       voiceProvider.stopListening();
-      setListening("idle");
+      setListening(false);
       return;
     }
     setIsTypedFlow(false);
-    voiceProvider.cancelSpeech();
+    cancelSpeech();
     setVoiceError("");
-    setListening("listening");
+    setListening(true);
     try {
       const answer = await voiceProvider.listen(language);
-      setListening("idle");
+      setListening(false);
       processUtterance(answer);
     } catch (error) {
-      setListening("idle");
+      setListening(false);
       setVoiceError(error instanceof Error ? error.message : "Could not hear your voice.");
     }
   }
 
   async function removeVisit(id: string) {
-    if (!window.confirm("Delete this saved visit?")) return;
     const visit = savedVisits.find((savedVisit) => savedVisit.id === id);
     try {
       await deleteVisit(id);
       if (visit?.synced) void deleteRemoteVisit(id);
+      setPendingDeleteId(null);
       await refreshVisits();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Could not delete the visit.");
@@ -382,7 +490,7 @@ export default function Home() {
   const fieldMissing = conversation.status === "askingMissing"
     ? conversation.currentQuestion
     : null;
-  const waitingCount = savedVisits.filter((visit) => !visit.synced && !visit.syncError).length;
+  const waitingCount = savedVisits.filter((visit) => !visit.isDemo && !visit.synced && !visit.syncError).length;
   const failedVisits = savedVisits.filter((visit) => Boolean(visit.syncError));
   const syncMessage = !isOnline
     ? "Offline. Your records are safe on this phone."
@@ -397,208 +505,144 @@ export default function Home() {
             : syncSummary.status === "synced"
               ? "All visits synced."
               : "Checking sync status…";
+  const syncStatus = statusPresentation(
+    isOnline,
+    isSyncing,
+    waitingCount,
+    failedVisits.length,
+    syncSummary.status === "server-unreachable",
+  );
+  const dateLabel = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "short" })
+    .format(new Date());
+  const intentLabel = claimOpen && result?.intent === "make_claim"
+    ? intentLabels.make_claim
+    : activeTab === "earnings" && !claimOpen && result?.intent === "check_earnings"
+      ? intentLabels.check_earnings
+      : activeTab === "record" && result?.intent === "record_visit"
+        ? intentLabels.record_visit
+        : null;
 
   return (
-    <main className="app-shell">
-      <header className="app-header no-print">
-        <div>
-          <p className="eyebrow">Kaam Bolo</p>
-          <h1>{claimOpen ? "Claim summary" : "ANC visit"}</h1>
-        </div>
-        <label className="language-picker">
-          Language
-          <select value={language} onChange={(event) => setLanguage(event.target.value as "hi-IN" | "en-IN")}>
-            <option value="hi-IN">Hindi (hi-IN)</option>
-            <option value="en-IN">English (en-IN)</option>
-          </select>
-        </label>
+    <main className={`app-shell${claimOpen ? " claim-layout" : ""}`}>
+      <header className="topbar">
+        <BrandMark />
+        <button
+          type="button"
+          className={`sync-pill sync-${syncStatus.tone}`}
+          onClick={() => setSyncSheetOpen(true)}
+          aria-label={`Sync status: ${syncStatus.label}. Open sync details.`}
+        >
+          <span className="sync-dot" aria-hidden="true" />
+          <span>{syncStatus.label}</span>
+        </button>
       </header>
 
-      {claimOpen ? (
-        <ClaimScreen
-          monthValue={claimMonth}
-          summary={claimSummary}
-          visits={savedVisits}
-          config={incentiveConfig}
-          warning={incentiveConfigWarning}
-          voiceNotice={voiceNotice}
-          speech={claimSpeech}
-          onMonthChange={updateClaimMonth}
-          onBack={() => setClaimOpen(false)}
-          onPrint={() => window.print()}
-          onDownloadCsv={downloadClaimCsv}
-        />
-      ) : (
-        <>
-          <section className="sync-status no-print" aria-label="Sync status">
-            <div className="sync-status-line">
-              <strong>{isOnline ? "Online" : "Offline"}</strong>
-              <span>{waitingCount} waiting</span>
-              <span>
-                Last successful sync: {lastSuccessfulSync ? new Date(lastSuccessfulSync).toLocaleString() : "—"}
-              </span>
-            </div>
-            <p role="status">{syncMessage}</p>
-            <div className="sync-actions">
-              <button type="button" onClick={() => void performSync()} disabled={isSyncing}>
-                {isSyncing ? "Syncing…" : "Sync now"}
-              </button>
-              {failedVisits.length > 0 && (
-                <button type="button" onClick={() => void retryFailed()}>Retry failed</button>
-              )}
-            </div>
-          </section>
-
-          <EarningsCard
-            summary={currentMonthSummary}
+      <div className="screen-content">
+        {claimOpen && activeTab === "earnings" ? (
+          <ClaimScreen
+            monthValue={claimMonth}
+            summary={claimSummary}
+            visits={savedVisits}
             config={incentiveConfig}
             warning={incentiveConfigWarning}
             voiceNotice={voiceNotice}
-            speech={earningsSpeech || buildEarningsSpeech(currentMonthSummary)}
+            speech={claimSpeech}
+            intentLabel={intentLabel}
+            onMonthChange={updateClaimMonth}
+            onBack={() => setClaimOpen(false)}
+            onPrint={() => window.print()}
+            onDownloadCsv={downloadClaimCsv}
+          />
+        ) : activeTab === "record" ? (
+          <RecordScreen
+            dateLabel={dateLabel}
+            language={language}
+            onLanguageChange={setLanguage}
+            listening={listening}
+            speaking={speaking}
+            onMicToggle={() => void toggleMic()}
+            isListenSupported={voiceProvider.isListenSupported()}
+            voiceError={voiceError}
+            voiceNotice={voiceNotice}
+            conversation={conversation}
+            prompt={spokenPrompt}
+            result={activeTab === "record" && result?.intent === "record_visit" ? result : null}
+            fieldMissing={fieldMissing}
+            typedText={typedText}
+            onTypedTextChange={setTypedText}
+            onTypedStart={startTyped}
+            onConfirmYes={() => void confirmYes()}
+            onConfirmNo={() => dispatch({ type: "CONFIRM_NO" })}
+            onFixField={(field: AnswerField) => dispatch({ type: "FIX_FIELD", field })}
+            onCancelDraft={cancelDraft}
+            onResetFlow={resetFlow}
+            onUseTyping={() => setIsTypedFlow(true)}
+            saveError={saveError}
+            successName={successName}
+            showDebug={showDebug}
+          />
+        ) : activeTab === "visits" ? (
+          <VisitsScreen
+            visits={savedVisits}
+            loaded={visitsLoaded}
+            showDebug={showDebug}
+            demoBusy={demoBusy}
+            demoMessage={demoMessage}
+            pendingDeleteId={pendingDeleteId}
+            onLoadDemo={() => void addDemoData()}
+            onClearDemo={() => void removeDemoData()}
+            onRequestDelete={setPendingDeleteId}
+            onConfirmDelete={(id) => void removeVisit(id)}
+            onCancelDelete={() => setPendingDeleteId(null)}
+          />
+        ) : (
+          <EarningsCard
+            presentation={currentMonthEarnings}
+            config={incentiveConfig}
+            warning={incentiveConfigWarning}
+            voiceNotice={voiceNotice}
+            intentLabel={intentLabel}
             onOpenClaim={openClaim}
           />
+        )}
+      </div>
 
-          <section className="voice-section no-print" aria-label="Voice input">
-            <button
-              className={`mic-button ${listening}`}
-              type="button"
-              onClick={() => void toggleMic()}
-              aria-label={listening === "listening" ? "Stop listening" : "Start listening"}
-            >
-              <span aria-hidden="true">{listening === "listening" ? "■" : "●"}</span>
-            </button>
-            <strong>{listening === "listening" ? "Listening… tap to stop" : "Tap to speak"}</strong>
-            {voiceError && <p className="error-message">{voiceError}</p>}
-            {!voiceProvider.isListenSupported() && <p className="error-message">Voice input is not supported here. Type instead.</p>}
-          </section>
+      <TabBar activeTab={activeTab} onSelect={selectTab} />
 
-          {spokenPrompt && conversation.status !== "idle" && (
-            <section className="prompt-panel">
-              <span className="state-label">{listening === "listening" ? "Listening" : conversation.status === "confirming" ? "Confirming" : conversation.status === "askingMissing" ? "Asking" : "Flow"}</span>
-              <p>{spokenPrompt}</p>
-            </section>
-          )}
-
-          <section className="panel no-print">
-            <h2>Type instead</h2>
-            <textarea
-              value={typedText}
-              onChange={(event) => setTypedText(event.target.value)}
-              placeholder="Example: Sunita saat mahine pregnant hai"
-              rows={3}
-            />
-            <button className="primary-button" type="button" onClick={() => startTyped(typedText)}>
-              {conversation.status === "idle" || conversation.status === "cancelled" ? "Parse and start" : "Send answer"}
-            </button>
-            <div className="examples" aria-label="Example sentences">
-              {sampleSentences.map((sentence) => (
-                <button key={sentence} type="button" onClick={() => startTyped(sentence)}>
-                  {sentence.length > 42 ? `${sentence.slice(0, 42)}…` : sentence}
+      {syncSheetOpen && (
+        <div className="sheet-layer">
+          <button type="button" className="sheet-backdrop" onClick={() => setSyncSheetOpen(false)} aria-label="Close sync details" />
+          <section className="sync-sheet" role="dialog" aria-modal="true" aria-labelledby="sync-sheet-title">
+            <div className="sheet-handle" aria-hidden="true" />
+            <div className="sheet-heading">
+              <div><p className="section-eyebrow">Record safety</p><h2 id="sync-sheet-title">Sync status</h2></div>
+              <button type="button" className="icon-button" onClick={() => setSyncSheetOpen(false)} aria-label="Close sync details"><X size={21} /></button>
+            </div>
+            <p className="sync-detail-message" role="status">{syncMessage}</p>
+            <dl className="sync-detail-list">
+              <div><dt>Connection</dt><dd>{isOnline ? "Online" : "Offline"}</dd></div>
+              <div><dt>Server</dt><dd>{syncSummary.status === "server-unreachable" ? "Not reachable" : "Available"}</dd></div>
+              <div><dt>Waiting to sync</dt><dd>{waitingCount}</dd></div>
+              <div><dt>Last successful sync</dt><dd>{formatLocalDateTime(lastSuccessfulSync)}</dd></div>
+              {failedVisits.length > 0 && <div><dt>Needs attention</dt><dd>{failedVisits.length} visit{failedVisits.length === 1 ? "" : "s"}</dd></div>}
+            </dl>
+            <p className="sync-sheet-copy">
+              <WifiOff size={17} aria-hidden="true" />
+              Aapke records is phone par surakshit hain. Sync hone par server par copy banegi.
+            </p>
+            <div className="sheet-actions">
+              <button type="button" className="button-primary" disabled={isSyncing} onClick={() => void performSync()}>
+                <RefreshCw size={18} aria-hidden="true" /> {isSyncing ? "Syncing..." : "Sync now"}
+              </button>
+              {failedVisits.length > 0 && (
+                <button type="button" className="button-outline" onClick={() => void retryFailed()}>
+                  <Check size={18} aria-hidden="true" /> Retry failed
                 </button>
-              ))}
+              )}
             </div>
           </section>
-
-          {conversation.status !== "idle" && conversation.status !== "cancelled" && (
-            <section className="panel result-card">
-              <div className="result-heading">
-                <h2>Collected fields</h2>
-                {result && <span className="intent-badge">{result.intent}</span>}
-              </div>
-              {conversation.flags.length > 0 && (
-                <div className="flags">
-                  {conversation.flags.map((flag) => <span key={flag}>{flag}</span>)}
-                </div>
-              )}
-              <dl className="fields">
-                <Field label="Patient name" value={conversation.fields.patientName} missing={!conversation.fields.patientName} />
-                <Field label="Pregnancy month" value={conversation.fields.pregnancyMonth} missing={conversation.fields.pregnancyMonth === null} />
-                <Field label="BP" value={conversation.fields.bpSystolic !== null && conversation.fields.bpDiastolic !== null ? `${conversation.fields.bpSystolic}/${conversation.fields.bpDiastolic}` : null} missing={conversation.fields.bpSystolic === null || conversation.fields.bpDiastolic === null} />
-                <Field label="Medicines" value={conversation.fields.medicines.length ? conversation.fields.medicines.join(", ") : null} missing={conversation.fields.medicines.length === 0} />
-                <Field label="Next visit" value={conversation.fields.nextVisit} missing={!conversation.fields.nextVisit} />
-              </dl>
-              {fieldMissing && <p className="missing-line">Still missing: {missingFieldPrompts[fieldMissing]}</p>}
-              {conversation.status === "confirming" && (
-                <div className="confirm-actions">
-                  <button type="button" className="save-button" onClick={() => void confirmYes()}>Haan, save karo</button>
-                  <button type="button" className="change-button" onClick={() => dispatch({ type: "CONFIRM_NO" })}>Nahi, badlo</button>
-                  {conversation.waitingForFieldChoice && (
-                    <div className="field-buttons">
-                      <button type="button" onClick={() => dispatch({ type: "FIX_FIELD", field: "bp" })}>BP</button>
-                      <button type="button" onClick={() => dispatch({ type: "FIX_FIELD", field: "pregnancyMonth" })}>Mahina</button>
-                      <button type="button" onClick={() => dispatch({ type: "FIX_FIELD", field: "medicines" })}>Goli</button>
-                      <button type="button" onClick={() => dispatch({ type: "FIX_FIELD", field: "nextVisit" })}>Agla checkup</button>
-                    </div>
-                  )}
-                </div>
-              )}
-              <button type="button" className="cancel-button" onClick={cancelDraft}>Cancel draft</button>
-            </section>
-          )}
-
-          {conversation.status === "saved" && (
-            <section className="success-panel">
-              <h2>Visit saved</h2>
-              <p>{successName} ka ANC record phone par save ho gaya.</p>
-              <button className="primary-button" type="button" onClick={resetFlow}>Next visit record karo</button>
-            </section>
-          )}
-
-          {saveError && <p className="error-message panel-error">{saveError}</p>}
-
-          <section className="panel no-print demo-panel">
-            <h2>Demo data</h2>
-            <p>Made-up patients, for demo only. These records stay on this device and are never synced.</p>
-            <div className="demo-actions">
-              <button type="button" className="secondary-button" disabled={demoBusy} onClick={() => void addDemoData()}>
-                {demoBusy ? "Loading…" : "Load demo data"}
-              </button>
-              <button type="button" className="secondary-button" disabled={demoBusy} onClick={() => void removeDemoData()}>
-                Clear demo data
-              </button>
-            </div>
-            {demoMessage && <p role="status">{demoMessage}</p>}
-          </section>
-
-          <section className="panel saved-panel">
-            <h2>Saved visits</h2>
-            {savedVisits.length === 0 && <p>No saved visits yet.</p>}
-            {savedVisits.map((visit) => (
-              <article className="saved-item" key={visit.id}>
-                <div className="saved-head">
-                  <strong>{visit.patientName}</strong>
-                  <span className={`sync-badge ${visit.isDemo ? "demo-badge" : visit.syncError ? "needs-attention" : visit.synced ? "is-synced" : ""}`}>
-                    {visit.isDemo
-                      ? "Demo · not synced"
-                      : visit.syncError
-                        ? "Needs attention"
-                        : visit.synced
-                          ? `Synced${visit.syncedAt ? ` · ${new Date(visit.syncedAt).toLocaleString()}` : ""}`
-                          : "Not synced yet"}
-                  </span>
-                </div>
-                <p>Month: {visit.pregnancyMonth ?? "—"} · BP: {visit.bpSystolic !== null && visit.bpDiastolic !== null ? `${visit.bpSystolic}/${visit.bpDiastolic}` : "—"}</p>
-                <p>Medicines: {visit.medicines.join(", ") || "—"} · Next: {visit.nextVisit ?? "—"}</p>
-                <p>Confirmed: {new Date(visit.confirmedAt).toLocaleString()}</p>
-                <details>
-                  <summary>What she said</summary>
-                  <p>{visit.rawTranscript}</p>
-                </details>
-                <button type="button" className="delete-button" onClick={() => void removeVisit(visit.id)}>Delete</button>
-              </article>
-            ))}
-          </section>
-        </>
+        </div>
       )}
     </main>
-  );
-}
-
-function Field({ label, value, missing }: { label: string; value: string | number | null; missing: boolean }) {
-  return (
-    <div className={missing ? "field missing" : "field"}>
-      <dt>{label}</dt>
-      <dd>{value ?? "Not found"}</dd>
-    </div>
   );
 }

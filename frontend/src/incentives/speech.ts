@@ -1,5 +1,10 @@
 import type { MonthlyClaimSummary } from "../claims";
 
+export interface EarningsPresentation {
+  summary: MonthlyClaimSummary;
+  speech: string;
+}
+
 const earningsTemplate = "Is mahine {eligible} visit ginti mein hain. Andaaz se {amount} rupaye bante hain. Yeh sirf andaaza hai.";
 const incompleteTemplate = "{count} visit mein jaankari adhoori hai.";
 const claimTemplate = "Claim summary taiyaar hai. {eligible} visit, andaaz se {amount} rupaye.";
@@ -13,6 +18,10 @@ export function buildEarningsSpeech(summary: MonthlyClaimSummary): string {
   return summary.ineligibleVisits > 0
     ? `${base} ${incompleteTemplate.replace("{count}", String(summary.ineligibleVisits))}`
     : base;
+}
+
+export function buildEarningsPresentation(summary: MonthlyClaimSummary): EarningsPresentation {
+  return { summary, speech: buildEarningsSpeech(summary) };
 }
 
 export function buildClaimSpeech(summary: MonthlyClaimSummary): string {
