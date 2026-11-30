@@ -16,6 +16,19 @@ Open [http://localhost:8080](http://localhost:8080). No `.env` file or API key i
 
 The microphone and browser speech recognition work in Chrome on `localhost` or an HTTPS origin only. Browser speech recognition requires an internet connection. Saving confirmed visits works offline because records are stored on the device.
 
+## Deploy to Railway
+
+The repository root `Dockerfile` builds the frontend and FastAPI backend into one Railway service, so the app and `/api` share one public domain.
+
+1. Push this repository to GitHub and create a Railway project from that repository.
+2. In the service settings, select the repository root as the **Root Directory** so Railway uses the root `Dockerfile`.
+3. Add a Railway **Volume** mounted at `/data`.
+4. Add the service variables `DB_PATH=/data/kaambolo.db` and `API_TOKEN` with a long, random value. Set `SARVAM_API_KEY` only if you want the optional Sarvam voice provider.
+5. Deploy, then generate a public domain in the service's **Networking** settings. Open that HTTPS URL.
+6. In the app, open **Sync status** and enter the same `API_TOKEN` value so confirmed visits can sync to the server.
+
+The app saves records on the device first. The Railway volume keeps server-synced records across deployments. This prototype has no individual worker accounts; use fictional data for a hackathon demo.
+
 ## What it does
 
 - **Speak or type a visit** in Hindi, English or a mix. Kaam Bolo pulls out the patient, pregnancy month, BP, medicines and next checkup, asks only for what is missing, reads it back, and saves only after "haan".
