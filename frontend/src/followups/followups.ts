@@ -1,4 +1,5 @@
 import type { SavedVisit } from "../types";
+import { patientKey } from "../patients/patients";
 
 export type FollowUpStatus = "overdue" | "today" | "tomorrow" | "upcoming";
 
@@ -33,7 +34,7 @@ export function buildFollowUps(
   const latestByPatient = new Map<string, SavedVisit>();
   for (const visit of visits) {
     if (!visit.confirmedAt || !visit.patientName.trim()) continue;
-    const key = visit.patientName.trim().toLowerCase();
+    const key = patientKey(visit);
     const current = latestByPatient.get(key);
     if (!current || Date.parse(visit.confirmedAt) > Date.parse(current.confirmedAt)) {
       latestByPatient.set(key, visit);

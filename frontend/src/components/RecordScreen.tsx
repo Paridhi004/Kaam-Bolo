@@ -17,6 +17,7 @@ import type { ConversationState } from "../conversation";
 import { missingFieldPrompts } from "../conversation";
 import type { AnswerField, ParsedVisit, SavedVisit } from "../types";
 import { FollowUpsCard } from "../followups/FollowUpsCard";
+import type { PatientResolution } from "../patients/patients";
 import type { VoiceProviderName } from "../voice/voiceProvider";
 
 type Language = "hi-IN" | "en-IN";
@@ -49,6 +50,43 @@ interface RecordScreenProps {
   successName: string;
   showDebug: boolean;
   savedVisits: SavedVisit[];
+  patientResolution: PatientResolution;
+  needsPatientChoice: boolean;
+  chosenPatientId: string | null;
+  onChoosePatient: (patientId: string | "new") => void;
+}
+
+function formatShortDate(value: string | null): string {
+  if (!value) return "—";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(date);
+}
+
+function PatientChooser({
+  resolution,
+  onChoose,
+}: {
+  resolution: Extract<PatientResolution, { kind: "ambiguous" }>;
+  onChoose: (patientId: string | "new") => void;
+}) {
+  return (
+    <div className="patient-chooser" role="group" aria-label="Choose the patient">
+      {resolution.choices.map((patient, index) => (
+        <button type="button" key={patient.patientId} onClick={() => onChoose(patient.patientId)}>
+          <strong>{["Pehli", "Doosri", "Teesri", "Chauthi"][index] ?? index + 1}: {patient.patientName}</strong>
+          <span>
+            {patient.lastPregnancyMonth ? `${patient.lastPregnancyMonth} mahine · ` : ""}
+            Last visit {formatShortDate(patient.lastConfirmedAt)} · {patient.visitCount} visit{patient.visitCount === 1 ? "" : "s"}
+          </span>
+        </button>
+      ))}
+      <button type="button" className="is-new" onClick={() => onChoose("new")}>
+        <strong>Nayi mareez</strong>
+        <span>Is naam ki naya record banayein</span>
+      </button>
+    </div>
+  );
 }
 
 const wideScreenQuery = "(min-width: 900px)";
@@ -126,6 +164,10 @@ export function RecordScreen({
   successName,
   showDebug,
   savedVisits,
+  patientResolution,
+  needsPatientChoice,
+  chosenPatientId,
+  onChoosePatient,
 }: RecordScreenProps) {
   const [typeOpen, setTypeOpen] = useState(isWideScreen);
   const [examplesOpen, setExamplesOpen] = useState(false);
@@ -228,7 +270,29 @@ export function RecordScreen({
             <button type="button" onClick={() => onFixField("nextVisit")}>Agla checkup</button>
           </div>
         )}
-        {confirming && !conversation.waitingForFieldChoice && (
+        {needsPatientChoice && patientResolution.kind === "ambiguous" && (
+          <PatientChooser resolution={patientResolution} onChoose={onChoosePatient} />
+        )}
+        {confirming && !conversation.waitingForFieldChoice && !needsPatientChoice && (
+          <>
+          {patientResolution.kind === "existing" && !chosenPatientId && (
+            <p className="patient-note">Purani mareez: pichhli visit {formatShortDate(patientResolution.patient.lastConfirmedAt)} ko.</p>
+          )}
+          {chosenPatientId && (() => {
+            const chosen = patientResolution.kind === "ambiguous"
+              ? patientResolution.choices.find((patient) => patient.patientId === chosenPatientId)
+              : undefined;
+            return (
+              <p className="patient-note">
+                {chosen
+                  ? `Chuni gayi: ${chosen.patientName}${chosen.lastPregnancyMonth ? `, ${chosen.lastPregnancyMonth} mahine` : ""} (pichhli visit ${formatShortDate(chosen.lastConfirmedAt)})`
+                  : "Nayi mareez ka record banega."}
+              </p>
+            );
+          })()}
+          {patientResolution.kind === "new" && !chosenPatientId && (
+            <p className="patient-note">Nayi mareez ka record banega.</p>
+          )}
           <div className="confirm-actions">
             <button type="button" className="button-primary" onClick={onConfirmYes}>
               <Check size={20} aria-hidden="true" /> Haan, save karo
@@ -237,6 +301,7 @@ export function RecordScreen({
               Nahi, badlo
             </button>
           </div>
+          </>
         )}
         {active && !saved && (
           <button type="button" className="quiet-button cancel-draft" onClick={onCancelDraft}>Cancel</button>

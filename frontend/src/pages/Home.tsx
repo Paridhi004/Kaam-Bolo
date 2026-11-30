@@ -30,6 +30,7 @@ import type { SyncSummary } from "../sync";
 import { buildClaimCsv, buildMonthlySummary } from "../claims";
 import { ClaimScreen, EarningsCard } from "../claims/ClaimViews";
 import { RecordScreen } from "../components/RecordScreen";
+import { interpretPatientChoice, newPatientId, normalizeName, resolvePatient } from "../patients/patients";
 import { VisitsScreen } from "../components/VisitsScreen";
 import { clearDemoData, loadDemoData } from "../demo/demoData";
 import { incentiveConfig, incentiveConfigWarning } from "../incentives/config";
@@ -126,6 +127,7 @@ export default function Home() {
   const [isTypedFlow, setIsTypedFlow] = useState(false);
   const [tokenDraft, setTokenDraft] = useState(getApiToken);
   const [tokenSaved, setTokenSaved] = useState(false);
+  const [patientChoice, setPatientChoice] = useState<{ name: string; patientId: string } | null>(null);
   const [isOnline, setIsOnline] = useState(typeof navigator === "undefined" || navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSummary, setSyncSummary] = useState<SyncSummary>({ sent: 0, accepted: 0, rejected: 0, status: "idle" });
@@ -247,9 +249,24 @@ export default function Home() {
     document.documentElement.lang = language === "hi-IN" ? "hi" : "en";
   }, [language]);
 
-  const spokenPrompt = conversation.status === "confirming" && !conversation.waitingForFieldChoice
-    ? buildReadback(conversation.fields, language, conversation.flags)
-    : conversation.prompt;
+  const patientResolution = resolvePatient(conversation.fields.patientName, savedVisits);
+  const chosenPatientId = patientChoice && conversation.fields.patientName
+    && normalizeName(patientChoice.name) === normalizeName(conversation.fields.patientName)
+    ? patientChoice.patientId
+    : null;
+  const needsPatientChoice = conversation.status === "confirming"
+    && !conversation.waitingForFieldChoice
+    && patientResolution.kind === "ambiguous"
+    && !chosenPatientId;
+  const patientChoicePrompt = patientResolution.kind === "ambiguous"
+    ? `${conversation.fields.patientName} naam ki ${patientResolution.choices.length} mareez hain. Kaunsi ${conversation.fields.patientName}? ${patientResolution.choices.map((_, index) => ["Pehli", "Doosri", "Teesri", "Chauthi"][index] ?? `${index + 1}`).join(", ")}, ya nayi mareez?`
+    : "";
+
+  const spokenPrompt = needsPatientChoice
+    ? patientChoicePrompt
+    : conversation.status === "confirming" && !conversation.waitingForFieldChoice
+      ? buildReadback(conversation.fields, language, conversation.flags)
+      : conversation.prompt;
 
   const now = new Date();
   const currentMonthSummary = buildMonthlySummary(
@@ -291,7 +308,7 @@ export default function Home() {
   useEffect(() => {
     if (!spokenPrompt || conversation.status === "idle" || conversation.status === "saved" || conversation.status === "cancelled") return;
     if (isTypedFlow) return;
-    if (language === "hi-IN" && conversation.status === "confirming" && !conversation.waitingForFieldChoice) {
+    if (language === "hi-IN" && conversation.status === "confirming" && !conversation.waitingForFieldChoice && !needsPatientChoice) {
       void speakText(
         buildReadback(conversation.fields, language, conversation.flags, "devanagari"),
         spokenPrompt,
@@ -397,6 +414,16 @@ export default function Home() {
       return;
     }
 
+    if (needsPatientChoice && patientResolution.kind === "ambiguous") {
+      const choice = interpretPatientChoice(answer, patientResolution.choices.length);
+      if (choice === null) {
+        setSaveError("Pehli, doosri, ya nayi mareez bolein, ya neeche button dabayein.");
+        return;
+      }
+      choosePatient(choice === "new" ? "new" : patientResolution.choices[choice].patientId);
+      return;
+    }
+
     if (conversation.status === "confirming") {
       const decision = detectYesNo(answer);
       if (decision === "yes") void confirmYes();
@@ -434,16 +461,32 @@ export default function Home() {
     }
   }
 
+  function choosePatient(patientId: string | "new") {
+    if (!conversation.fields.patientName) return;
+    setSaveError("");
+    setPatientChoice({
+      name: conversation.fields.patientName,
+      patientId: patientId === "new" ? newPatientId() : patientId,
+    });
+  }
+
   async function confirmYes() {
     if (!conversation.fields.patientName) {
       setSaveError("Patient name is required before saving.");
       return;
     }
+    if (needsPatientChoice) {
+      setSaveError("Pehle chunein kaunsi mareez hai.");
+      return;
+    }
+    const patientId = chosenPatientId
+      ?? (patientResolution.kind === "existing" ? patientResolution.patient.patientId : newPatientId());
     const savedAt = new Date();
     const visit: SavedVisit = {
       id: crypto.randomUUID(),
       visitType: "anc",
       patientName: conversation.fields.patientName,
+      patientId,
       pregnancyMonth: conversation.fields.pregnancyMonth,
       bpSystolic: conversation.fields.bpSystolic,
       bpDiastolic: conversation.fields.bpDiastolic,
@@ -475,6 +518,7 @@ export default function Home() {
     setListening(false);
     setSuccessName("");
     setSaveError("");
+    setPatientChoice(null);
     dispatch({ type: "CANCEL" });
   }
 
@@ -484,6 +528,7 @@ export default function Home() {
     setSuccessName("");
     setSaveError("");
     setIsTypedFlow(false);
+    setPatientChoice(null);
     dispatch({ type: "RESET" });
   }
 
@@ -630,6 +675,10 @@ export default function Home() {
             successName={successName}
             showDebug={showDebug}
             savedVisits={savedVisits}
+            patientResolution={patientResolution}
+            needsPatientChoice={needsPatientChoice}
+            chosenPatientId={chosenPatientId}
+            onChoosePatient={choosePatient}
           />
         ) : activeTab === "visits" ? (
           <VisitsScreen

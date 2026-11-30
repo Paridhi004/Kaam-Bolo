@@ -35,25 +35,39 @@ export function createDemoVisits(now: Date): SavedVisit[] {
   const dateAt = (day: number, hour: number): string => (
     new Date(year, month, Math.min(day, lastDay), hour, 0, 0).toISOString()
   );
+  // Follow-up dates relative to today, so the follow-up list always has overdue, due and upcoming items.
+  const isoDay = (offset: number): string => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  };
+  const followUpOffsets = [-2, 0, 1, 3, 6, 10];
+  // Two different women share the name Sunita, to demonstrate "Kaunsi Sunita?".
   const completeNames = [
-    "Demo Patient A",
-    "Demo Patient B",
+    "Sunita",
+    "Sunita",
     "Demo Patient C",
     "Demo Patient D",
     "Demo Patient E",
     "Demo Patient F",
   ];
   const completeVisits = completeNames.map((name, index) => (
-    createDemoVisit(`demo-${crypto.randomUUID()}`, name, dateAt(index + 2, 10))
+    createDemoVisit(`demo-${crypto.randomUUID()}`, name, dateAt(index + 2, 10), {
+      patientId: `demo-patient-${index + 1}`,
+      pregnancyMonth: index === 1 ? 4 : 7,
+      nextVisit: isoDay(followUpOffsets[index]),
+    })
   ));
   const repeatedPatient = "Demo Patient G";
+  const repeatedPatientId = "demo-patient-7";
   return [
     ...completeVisits,
     createDemoVisit(`demo-${crypto.randomUUID()}`, repeatedPatient, dateAt(20, 10), {
+      patientId: repeatedPatientId,
       bpSystolic: null,
       bpDiastolic: null,
     }),
     createDemoVisit(`demo-${crypto.randomUUID()}`, repeatedPatient, dateAt(20, 11), {
+      patientId: repeatedPatientId,
       pregnancyMonth: null,
     }),
   ];

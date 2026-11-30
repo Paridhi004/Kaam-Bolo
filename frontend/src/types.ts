@@ -22,6 +22,8 @@ export interface SavedVisit {
   id: string;
   visitType: "anc";
   patientName: string;
+  /** Stable patient identifier; visits saved before IDs existed fall back to the name. */
+  patientId?: string;
   pregnancyMonth: number | null;
   bpSystolic: number | null;
   bpDiastolic: number | null;
